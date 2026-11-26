@@ -1,0 +1,27 @@
+:root { --shell-ink:#263833; --shell-accent:#246b58; }
+body { margin:0; }
+body.has-shell { padding-left:244px; }
+.hub-sidebar { box-sizing:border-box; position:fixed; inset:0 auto 0 0; width:244px; padding:22px 16px; overflow:auto; background:#f2f5f1; border-right:1px solid #d8e1d9; z-index:20; color:var(--shell-ink); font:15px/1.5 "Segoe UI",sans-serif; }
+.hub-sidebar a { color:var(--shell-accent); text-decoration:none; display:block; padding:6px 8px; border-radius:5px; }
+.hub-sidebar a:hover, .hub-sidebar a[aria-current] { background:#e0eae2; }
+.hub-sidebar summary { cursor:pointer; padding:8px 0; font-weight:600; }
+.hub-sidebar details details { margin-left:10px; }
+.hub-sidebar h2 { font-size:18px; margin:0 0 20px; }
+.hub-sidebar label { display:block; margin-top:12px; }
+.hub-sidebar select { width:100%; padding:7px; margin:5px 0; }
+.hub-sidebar button { margin:4px 2px; padding:6px 8px; cursor:pointer; border:1px solid #bacdc0; border-radius:5px; background:white; color:#263833; font:inherit; }
+.hub-sidebar p { font-size:13px; }
+.hub-sidebar .profile-name { overflow-wrap:anywhere; font-weight:600; }
+.hub-sidebar :focus-visible { outline:3px solid #357b66; outline-offset:2px; }
+.hub-sidebar .sidebar-toggle { display:none; }
+body.has-shell .toolbar .nav { display:none; }
+body.has-shell .toolbar-inner { justify-content:flex-end; }
+@media(max-width:1000px) {
+  body.has-shell { padding-left:0; }
+  .hub-sidebar { position:relative; width:auto; border-right:0; border-bottom:1px solid #d8e1d9; padding:10px 16px; }
+  .hub-sidebar .sidebar-toggle { display:block; }
+  .hub-sidebar h2 { margin:0; }
+  .hub-sidebar .sidebar-body[hidden] { display:none; }
+}
+@media print { body.has-shell { padding:0; } .hub-sidebar { display:none; } }
+@media(prefers-reduced-motion:reduce) { html { scroll-behavior:auto !important; } * { transition:none !important; } }

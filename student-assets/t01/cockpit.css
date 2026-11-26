@@ -1,0 +1,86 @@
+/* Quiet content theme, guide v1.1. Local fonts only. */
+:root { --topic-ink:#202c32; --topic-accent:#285f67; --topic-border:#c4ced0; }
+.topic-page { margin:0; background:#f6f8f7; color:var(--topic-ink); font:1rem/1.6 system-ui,"Segoe UI",sans-serif; }
+.topic-page *, #t01-cockpit * { box-sizing:border-box; }
+.topic-header, .topic-footer, .topic-page > #connection, .topic-page > #file-warning, .topic-page > noscript {
+  max-width:1180px; margin:0 auto; padding:12px 28px;
+}
+.topic-header { padding-top:24px; }
+.topic-header h1 { font-size:clamp(1.6rem,4vw,2.3rem); line-height:1.25; margin:14px 0 4px; font-weight:650; }
+.topic-header p { margin:0; color:#4e6067; }
+.topic-page #connection { min-height:3em; font-size:.94rem; }
+.topic-page a, #t01-cockpit a { color:var(--topic-accent); text-underline-offset:3px; overflow-wrap:anywhere; }
+.topic-page button, .topic-page select, .topic-page input, .topic-page textarea,
+#t01-cockpit button, #t01-cockpit select, #t01-cockpit input, #t01-cockpit textarea {
+  font:inherit; color:inherit; background:#fff; border:1px solid #889da2; border-radius:6px;
+  padding:9px 12px; max-width:100%; min-height:44px;
+}
+.topic-page button, #t01-cockpit button { cursor:pointer; }
+.topic-page button:disabled, #t01-cockpit :disabled { cursor:not-allowed; opacity:.65; }
+.topic-page :focus-visible, #t01-cockpit :focus-visible { outline:3px solid var(--topic-accent); outline-offset:3px; }
+.skip-link { position:absolute; left:12px; top:-80px; background:white; padding:12px; z-index:5; }
+.skip-link:focus { top:8px; }
+#t01-cockpit { display:grid; grid-template-columns:190px minmax(0,1fr); gap:32px; max-width:1180px; margin:8px auto 32px; padding:0 28px; }
+#t01-cockpit .pilot-menu { position:sticky; top:20px; align-self:start; border:0; padding:0; margin:0; }
+#t01-cockpit .pilot-menu > summary { display:none; }
+#t01-cockpit .pilot-nav { display:flex; flex-direction:column; gap:6px; }
+#t01-cockpit .pilot-nav button { text-align:left; border-color:transparent; background:transparent; }
+#t01-cockpit [aria-pressed=true] { background:#e4eeed; color:#164c54; border-color:var(--topic-accent); font-weight:650; }
+#t01-cockpit .pilot-panel { min-width:0; background:white; border-radius:10px; padding:24px 30px; box-shadow:0 1px 5px #203c4210; }
+#t01-cockpit h2 { font-size:1.55rem; margin:0 0 16px; line-height:1.3; font-weight:650; }
+#t01-cockpit h3 { font-size:1.22rem; margin:22px 0 12px; line-height:1.4; }
+#t01-cockpit h4 { font-size:1.08rem; margin:16px 0 8px; }
+#t01-cockpit p { margin:12px 0; }
+#t01-cockpit .pilot-lead { font-size:1.08rem; line-height:1.65; }
+#t01-cockpit .pilot-map { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; padding:0; list-style:none; }
+#t01-cockpit .pilot-stage { padding:14px 16px; background:#f6f8f7; border-radius:8px; min-width:0; }
+#t01-cockpit .pilot-stage > button { display:block; text-align:left; font-weight:650; background:transparent; border:0; padding:0; color:var(--topic-accent); }
+#t01-cockpit .pilot-stage ul { padding-left:20px; margin:10px 0; font-size:.96rem; }
+.pilot-id { display:inline-block; font-size:.875rem; font-weight:400; color:#4c6067; background:#edf1f1; border-radius:4px; padding:1px 6px; vertical-align:middle; }
+#t01-cockpit details, .topic-footer details { border:0; border-top:1px solid var(--topic-border); padding:10px 0; margin:10px 0; }
+#t01-cockpit summary, .topic-footer summary { cursor:pointer; font-weight:550; padding:4px 0; }
+#t01-cockpit .pilot-sources { font-size:.94rem; line-height:1.6; color:#455960; }
+#t01-cockpit .pilot-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+#t01-cockpit .pilot-actions select { min-width:0; flex:1 1 220px; }
+#t01-cockpit .pilot-copy { white-space:pre-wrap; overflow-wrap:anywhere; }
+#t01-cockpit .pilot-warning { color:#405459; font-size:.96rem; }
+#t01-cockpit .pilot-status:empty { display:none; }
+#t01-cockpit fieldset, .topic-footer fieldset { border:0; padding:0; margin:14px 0; min-width:0; }
+#t01-cockpit legend { font-weight:550; line-height:1.7; margin-bottom:12px; }
+#t01-cockpit .pilot-option { display:flex; align-items:flex-start; gap:10px; padding:10px 12px; margin:6px 0; border-radius:6px; background:#f6f8f7; }
+#t01-cockpit input[type=radio], #t01-cockpit input[type=checkbox] { min-height:0; width:18px; height:18px; margin:4px 4px 0 0; flex-shrink:0; accent-color:var(--topic-accent); }
+#t01-cockpit textarea, .topic-footer textarea { width:100%; display:block; min-height:90px; }
+.topic-footer label { display:block; margin:12px 0; }
+.topic-footer { font-size:.94rem; }
+.topic-footer .pilot-actions { display:flex; flex-wrap:wrap; gap:8px; }
+#t01-cockpit .pilot-search-results { display:flex; flex-direction:column; gap:6px; }
+@media(max-width:760px) {
+  .topic-header, .topic-footer, .topic-page > #connection, .topic-page > #file-warning { padding-left:16px; padding-right:16px; }
+  #t01-cockpit { grid-template-columns:1fr; gap:12px; padding:0 12px; }
+  #t01-cockpit .pilot-menu { position:static; background:#eaf0ef; border-radius:6px; padding:8px 12px; }
+  #t01-cockpit .pilot-menu > summary { display:list-item; }
+  #t01-cockpit .pilot-nav { padding-top:8px; }
+  #t01-cockpit .pilot-panel { padding:20px 16px; }
+  #t01-cockpit .pilot-map { grid-template-columns:1fr; }
+}
+@media(prefers-reduced-motion:reduce) { .topic-page *, #t01-cockpit * { transition:none; animation:none; scroll-behavior:auto; } }
+@media print {
+  .topic-page { background:white; font-size:11pt; }
+  .skip-link, #connection, #file-warning, #personal-tools, .topic-footer, #t01-cockpit .pilot-menu,
+  #t01-cockpit button, #t01-cockpit input, #t01-cockpit select, #t01-cockpit textarea { display:none!important; }
+  #t01-cockpit { display:block; padding:0; margin:0; }
+  #t01-cockpit .pilot-panel { padding:0; box-shadow:none; }
+  #t01-cockpit .pilot-stage, #t01-cockpit details { break-inside:avoid; }
+  #t01-cockpit .pilot-stage > button { display:block!important; color:black; }
+  #t01-cockpit a, #t01-cockpit * { color:black; }
+}
+#t01-cockpit .pilot-graphic { margin:18px 0; break-inside:avoid; }
+#t01-cockpit .pilot-graphic img { display:block; max-width:100%; height:auto; }
+#t01-cockpit .pilot-graphic-help { font-size:.94rem; }
+@media print {
+  #t01-cockpit .pilot-graphic { color:#000; }
+  /* A fit-to-column Letter graphic cannot retain its original label sizes.
+     Print its text equivalent here; the adjacent PDF is the full-page path. */
+  #t01-cockpit .pilot-graphic img { display:none; }
+  #t01-cockpit .pilot-graphic .pilot-copy { font-size:11pt; }
+}
