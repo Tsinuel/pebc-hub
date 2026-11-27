@@ -1,28 +1,10 @@
-/* Offline shell for the PEBC web hub.
- * Network first, so a published update is used as soon as the device is online;
- * the cached copy is used only when the network is unavailable.
- * Private study content is never handled here (see web/shim.js). */
-const SHELL = "pebc-shell-v1";
-
+/* The first hub has been retired. Devices that installed its offline shell pick up this
+ * version, which deletes the old cached pages and removes itself. PEBC Plan has its own
+ * worker under plan/ and is not affected. */
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
-
-self.addEventListener("fetch", event => {
-  const request = event.request;
-  const url = new URL(request.url);
-  if (request.method !== "GET" || url.origin !== self.location.origin ||
-      !url.pathname.startsWith(new URL(self.registration.scope).pathname)) return;
-  event.respondWith((async () => {
-    const cache = await caches.open(SHELL);
-    const key = url.origin + url.pathname;              // ignore ?profile=… when caching pages
-    try {
-      const response = await fetch(request);
-      if (response.ok) cache.put(key, response.clone());
-      return response;
-    } catch (error) {
-      const cached = await cache.match(key);
-      if (cached) return cached;
-      throw error;
-    }
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    await caches.delete("pebc-shell-v1");
+    await self.registration.unregister();
   })());
 });
