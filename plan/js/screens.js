@@ -4,15 +4,20 @@ import * as remote from "./remote.js";
 import * as data from "./data.js";
 import { ACTS, CONF, LEARNED } from "./model.js";
 import { STATUS } from "./planner.js";
+import * as tree from "./tree.js";
+import { FLAGS } from "./tree.js";
 import { note } from "./notes.js";
-import { esc, plural, minutesLabel, hoursLabel, pct, dayKey, addDays, weekOf, shortDate, longDate, daysBetween, WEEKDAYS, clamp } from "./util.js";
+import { esc, plural, minutesLabel, hoursLabel, pct, dayKey, addDays, weekOf, shortDate, longDate, daysBetween, weekday, WEEKDAYS, clamp } from "./util.js";
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 const topicOf = id => app.blueprint.topics.find(t => t.id === id);
 const topicTitle = id => topicOf(id)?.title || id || "";
 const compName = id => app.blueprint.competencies.find(c => c.id === id)?.name || id;
 const ACT_LABEL = { learn: "Learn", practice: "Practise", review: "Review", mock: "Mock exam", mockreview: "Mock review" };
-const blockTitle = b => b.topic ? topicTitle(b.topic) : b.act === "mock" ? "Full timed mock exam" : "Go through your mock";
+const nodeTitle = id => tree.index(app.blueprint).get(id)?.title || id;
+const blockTitle = b => b.topic ? (b.node ? nodeTitle(b.node) : topicTitle(b.topic)) : b.act === "mock" ? "Full timed mock exam" : "Go through your mock";
+const dayName = d => `${WEEKDAYS[weekday(d)]} ${shortDate(d)}`;
+const NOEV = { celebrate: false };
 const DEFAULT_RESOURCES = ["Textbook", "Gemini Notebook", "Pharmachieve", "CPS", "Course or video", "My notes", "Other"];
 const resources = () => app.plan.set.resources || DEFAULT_RESOURCES;
 let ticker = null;
@@ -27,20 +32,24 @@ function fitLine(plan) {
   return { cls: "warn", text: `${plan.fit === "tight" ? "Nearly on track" : "Lighter pass"}: ${pct(plan.depth)} of the full plan` };
 }
 
-function blockList(blocks, { actions = false } = {}) {
-  return `<ul class="blocks">${blocks.map(b => `
-    <li class="block">
+function blockList(blocks, { actions = false, edit = false } = {}) {
+  return `<ul class="blocks">${blocks.map(b => {
+    const key = `${b.topic || ""}|${b.node || ""}|${b.act}${b.fixed ? "|fixed" : ""}`;
+    const sub = [b.node ? topicTitle(b.topic) : "", b.why].filter(Boolean).join(" · ");
+    return `
+    <li class="block${b.fixed ? " chosen" : ""}">
       <span class="act act-${b.act}">${ACT_LABEL[b.act]}</span>
-      <span class="block-main"><span class="block-title">${esc(blockTitle(b))}</span>${b.why ? `<span class="block-why">${esc(b.why)}</span>` : ""}</span>
+      <span class="block-main"><span class="block-title">${esc(blockTitle(b))}</span>${sub ? `<span class="block-why">${esc(sub)}</span>` : ""}</span>
       <span class="block-min">${minutesLabel(b.min)}</span>
-      ${actions ? `<span class="block-actions"><button class="btn small ghost" data-timer="${esc(b.topic || "")}|${b.act}">Start</button><a class="btn small ghost" href="#/log/${esc(b.topic || "-")}/${b.act === "mockreview" ? "review" : b.act}/${Math.round(b.min)}">Log</a></span>` : ""}
-    </li>`).join("")}</ul>`;
+      ${actions ? `<span class="block-actions"><button class="btn small ghost" data-timer="${esc(b.topic || "")}|${b.act}|${esc(b.node || "")}">Start</button><a class="btn small ghost" href="#/log/${esc(b.topic || "-")}/${b.act === "mockreview" ? "review" : b.act}/${Math.round(b.min)}/${esc(b.node || "")}">Log</a></span>` : ""}
+      ${edit && b.topic ? `<span class="block-actions"><button class="btn small ghost" data-swap="${esc(key)}">Swap for another</button><button class="btn small ghost" data-postpone="${esc(key)}">Postpone</button></span>` : ""}
+    </li>`; }).join("")}</ul>`;
 }
 
 function bindTimers(root) {
   root.querySelectorAll("[data-timer]").forEach(b => b.onclick = () => {
-    const [topic, act] = b.dataset.timer.split("|");
-    timer.start(topic || null, act === "mockreview" ? "review" : act);
+    const [topic, act, node] = b.dataset.timer.split("|");
+    timer.start(topic || null, act === "mockreview" ? "review" : act, node || "");
     toast("Timer started. Stop it when you finish and the time is logged for you.");
     render.keepScroll = true;
     render();
@@ -53,7 +62,7 @@ function timerCard() {
   const min = Math.floor((Date.now() - t.start) / 60000);
   return `<section class="card timer" id="timer-card">
     <p class="eyebrow">Studying now</p>
-    <h2>${esc(t.topic ? topicTitle(t.topic) : ACT_LABEL[t.act])}</h2>
+    <h2>${esc(t.topic ? (t.node ? nodeTitle(t.node) : topicTitle(t.topic)) : ACT_LABEL[t.act])}</h2>
     <p class="big-number" id="elapsed">${min < 60 ? `${min} min` : minutesLabel(min)}</p>
     <div class="actions"><button class="btn" id="stop">Stop and log</button><button class="link-btn" id="cancel-timer">Discard</button></div>
   </section>`;
@@ -61,7 +70,7 @@ function timerCard() {
 function bindTimerCard(root) {
   const stop = root.querySelector("#stop");
   if (!stop) return;
-  stop.onclick = () => { const t = timer.stop(); go(`log/${t.topic || "-"}/${t.act}/${t.min}`); };
+  stop.onclick = () => { const t = timer.stop(); go(`log/${t.topic || "-"}/${t.act}/${t.min}/${t.node || ""}`); };
   root.querySelector("#cancel-timer").onclick = () => { if (confirm("Discard this timer without logging?")) { timer.stop(); render(); } };
   clearInterval(ticker);
   ticker = setInterval(() => {
@@ -78,6 +87,38 @@ function weekDots(state) {
     const day = addDays(monday, i), min = state.byDay[day] || 0;
     return `<span class="dot${min ? " on" : ""}${day === dayKey() ? " today" : ""}" title="${shortDate(day)}: ${minutesLabel(min)}">${name[0]}</span>`;
   }).join("")}</div>`;
+}
+
+// ---------- exam day: PEBC's published days only ----------
+const sittings = () => app.blueprint.exam?.sittings || [];
+const dayLabel = d => `${WEEKDAYS[weekday(d)]}, ${shortDate(d)}, ${d.slice(0, 4)}`;
+const sittingOf = d => sittings().find(st => st.mcq.includes(d));
+const officialFuture = () => new Set(sittings().flatMap(st => st.mcq.filter(d => d > dayKey())));
+
+function examOptions(selected) {
+  const now = dayKey();
+  let html = `<option value="">Choose your exam day…</option>`;
+  for (const st of sittings()) {
+    const days = st.mcq.filter(d => d > now);
+    if (!days.length) continue;
+    html += `<optgroup label="${esc(`${st.name} · ${st.deadline < now ? "applications closed" : "apply by"} ${shortDate(st.deadline)}, ${st.deadline.slice(0, 4)}`)}">${days.map(d => `<option value="${d}"${d === selected ? " selected" : ""}>${dayLabel(d)}</option>`).join("")}</optgroup>`;
+  }
+  if (selected && !officialFuture().has(selected)) html += `<option value="${esc(selected)}" selected>${dayLabel(selected)} (${selected <= now ? "date has passed" : "not one of PEBC's published days"})</option>`;
+  return html;
+}
+
+function examNote(value) {
+  const ex = app.blueprint.exam || {};
+  if (!value) return `PEBC's published Part I (MCQ) days, checked ${ex.datesChecked ? longDate(ex.datesChecked) : "recently"}. Choose the day you booked in your PEBC account.`;
+  const st = sittingOf(value);
+  if (!st) return "That isn't one of PEBC's published days. Choose one from the list, or keep it if PEBC gave you a different day.";
+  const closed = st.deadline < dayKey();
+  return `${st.name}: ${closed ? `applications closed ${longDate(st.deadline)}. If you are already registered, this is the right list.` : `apply by ${longDate(st.deadline)}.`}`;
+}
+
+function bindExamPicker(root) {
+  const select = root.querySelector("#exam"), note = root.querySelector("#exam-note");
+  select.onchange = () => { note.textContent = examNote(select.value); };
 }
 
 // ---------- today ----------
@@ -112,6 +153,7 @@ function today(root) {
       ${t.blocks.length ? blockList(t.blocks, { actions: true })
         : t.logged > 0 ? `<p class="done-msg">Today's plan is done: ${minutesLabel(t.logged)} logged. ${esc(note(L, "doneToday", { days }))}</p>`
         : `<p class="muted">Rest day: nothing planned. If you study anyway, log it and the plan will use it.</p>`}
+      <a class="link-btn" href="#/day/${dayKey()}">Change today's plan</a>
     </section>` : ""}
     ${plan.phase === "unset" ? `<section class="card"><p>Set your exam date and weekly hours, and the plan builds itself.</p><a class="btn" href="#/settings">Set exam date</a></section>` : ""}
     ${askWeek ? `
@@ -140,6 +182,47 @@ function today(root) {
   });
 }
 
+// ---------- master checklist: topics, subtopics, sub-subtopics ----------
+// pick = rows are selectable (radio); otherwise top-level rows open the topic page.
+// "planned" shows when each item is next scheduled (after `after`, or from today).
+function checklist({ pick = false, selected = "", after = null } = {}) {
+  const bp = app.blueprint, ix = tree.index(bp), p = app.plan;
+  const planned = {};
+  for (const d of p.days || []) {
+    if (after ? d.day <= after : d.day < p.todayKey) continue;
+    for (const b of d.blocks) for (const key of [b.topic, b.node]) if (key && !(key in planned)) planned[key] = d.day;
+  }
+  const open = new Set();
+  for (let at = ix.get(selected)?.parent; at; at = ix.get(at).parent) open.add(at);
+  if (selected && ix.get(selected)?.children.length) open.add(selected);
+  const item = id => {
+    const it = ix.get(id), view = p.views[it.topic], top = it.depth === 0;
+    const sm = tree.summary(bp, app.state, id, top ? view : null);
+    const meta = [sm.hasParts ? `${sm.covered} of ${sm.parts} parts covered` : "", planned[id] ? `planned ${shortDate(planned[id])}` : "",
+      top && view.acc !== null ? `${pct(view.acc)} on questions` : "", top && view.nextReview ? `review ${view.nextReview <= p.todayKey ? "due" : shortDate(view.nextReview)}` : "",
+      top && view.skip ? "left out of the plan" : ""].filter(Boolean).join(" · ");
+    const label = `<span class="cl-title">${esc(it.title)}</span><span class="pill f-${sm.flag}">${FLAGS[sm.flag]}</span>
+      <span class="bar"><i style="width:${Math.round(sm.cov * 100)}%"></i></span><span class="cl-pct">${pct(sm.cov)}</span>${meta ? `<span class="cl-meta">${esc(meta)}</span>` : ""}`;
+    const body = pick ? `<label class="cl-row"><input type="radio" name="item" value="${id}"${selected === id ? " checked" : ""}>${label}</label>`
+      : top ? `<a class="cl-row" href="#/topic/${id}">${label}</a>` : `<div class="cl-row">${label}</div>`;
+    const isOpen = open.has(id);
+    return `<div class="cl-item depth-${it.depth}${top ? " cl-top" : ""}" data-id="${id}"><div class="cl-line">${it.children.length
+      ? `<button type="button" class="cl-toggle" data-toggle="${id}" aria-expanded="${isOpen}" aria-label="Parts of ${esc(it.title)}">${isOpen ? "▾" : "▸"}</button>` : `<span class="cl-toggle gap"></span>`}${body}</div>
+      ${it.children.length ? `<div class="cl-kids"${isOpen ? "" : " hidden"}>${it.children.map(c => item(c.id)).join("")}</div>` : ""}</div>`;
+  };
+  return bp.competencies.map(c => `<div class="group"><h3>${esc(c.name)} <span class="muted small">· ${pct(c.mcq)} of the exam</span></h3>
+    ${bp.topics.filter(t => t.competency === c.id).map(t => item(t.id)).join("")}</div>`).join("");
+}
+
+function bindChecklist(root) {
+  root.querySelectorAll("[data-toggle]").forEach(b => b.onclick = () => {
+    const kids = b.closest(".cl-item").querySelector(":scope > .cl-kids");
+    kids.hidden = !kids.hidden;
+    b.setAttribute("aria-expanded", String(!kids.hidden));
+    b.textContent = kids.hidden ? "▸" : "▾";
+  });
+}
+
 // ---------- plan ----------
 function plan(root) {
   const { plan: p, blueprint, state } = app;
@@ -160,16 +243,13 @@ function plan(root) {
   }
   const mainDays = p.finalStart ? Math.max(0, daysBetween(p.todayKey, p.finalStart)) : 0;
   const finalDays = p.finalStart ? p.daysLeft - mainDays : 0;
-  const groups = blueprint.competencies.map(c => {
-    const topics = blueprint.topics.filter(t => t.competency === c.id);
-    return `<div class="group"><h3>${esc(c.name)} <span class="muted small">· ${pct(c.mcq)} of the exam</span></h3>
-      ${topics.map(t => { const v = p.views[t.id]; return `
-        <a class="trow s-${v.status}" href="#/topic/${t.id}" data-topic="${t.id}">
-          <span class="trow-title">${esc(t.title)}</span>
-          <span class="pill s-${v.status}">${STATUS[v.status]}</span>
-          <span class="bar"><i style="width:${Math.round(v.cov * 100)}%"></i></span>
-          <span class="trow-meta">${pct(v.cov)} covered${v.acc !== null ? ` · ${pct(v.acc)} on questions` : ""}${v.nextReview ? ` · review ${v.nextReview <= p.todayKey ? "due" : shortDate(v.nextReview)}` : ""}</span>
-        </a>`; }).join("")}</div>`;
+  const dayRows = wk => p.days.filter(d => weekOf(d.day) === wk.w).map(d => {
+    const total = d.blocks.reduce((sum, b) => sum + b.min, 0);
+    return `<a class="day-row${d.day === p.todayKey ? " now" : ""}${d.mock ? " mock" : ""}" href="#/day/${d.day}">
+      <span class="day-name"><b>${WEEKDAYS[weekday(d.day)]}</b> ${shortDate(d.day)}${d.day === p.todayKey ? " · today" : ""}</span>
+      <span class="day-min">${total ? minutesLabel(total) : "rest"}</span>
+      ${d.blocks.map(b => `<span class="day-line"><i class="dot act-${b.act}"></i>${esc(blockTitle(b))}<span class="muted"> · ${minutesLabel(b.min)}</span>${b.fixed ? ` <span class="pill">your choice</span>` : ""}</span>`).join("")}
+    </a>`;
   }).join("");
   root.innerHTML = `
     <header><h1>Your plan</h1>
@@ -192,12 +272,23 @@ function plan(root) {
       <details class="card week-card${wk.final ? " final" : ""}" ${i < 2 ? "open" : ""} data-w="${wk.w}">
         <summary><span class="row"><b>${i === 0 ? "This week" : i === 1 ? "Next week" : `Week of ${shortDate(wk.w)}`}${wk.final ? ` <span class="pill warn">Final phase</span>` : ""}</b>
           <span class="small muted">${i === 0 && wk.logged ? `${hoursLabel(wk.logged)} done · ` : ""}${hoursLabel(wk.planned)} planned</span></span></summary>
-        ${wk.blocks.length ? blockList(wk.blocks) : `<p class="muted small">Nothing planned${wk.goal === 0 ? ": week off" : ""}.</p>`}
+        ${wk.blocks.length ? "" : `<p class="muted small">Nothing planned${wk.goal === 0 ? ": week off" : ""}.</p>`}
+        <div class="days">${dayRows(wk)}</div>
         <div class="chips small-chips"><span class="small muted">This week only:</span>
           ${[0, Math.round(weekly / 2), weekly, weekly + 300].map(m => `<button class="chip${(state.weeks[wk.w] ?? weekly) === m ? " on" : ""}" data-wk="${wk.w}" data-min="${m}">${m ? hoursLabel(m) : "Off"}</button>`).join("")}</div>
       </details>`).join("")}` : ""}
-    <h2 class="section-title">Topics</h2>
-    <section class="card topics">${groups}</section>`;
+    ${p.weeks.length ? `<section class="card exam-row"><b>${esc(longDate(p.set.examDate))}</b> · exam day. <button class="link-btn" id="schedule-csv">Download the whole schedule (CSV)</button></section>` : ""}
+    <h2 class="section-title">Master checklist</h2>
+    <p class="muted small">Every topic and its parts, with how much you've covered. Tap a topic to open it. To change a day, open the day from the weeks above.</p>
+    <section class="card topics" id="checklist">${checklist()}</section>`;
+  bindChecklist(root);
+  const csv = root.querySelector("#schedule-csv");
+  if (csv) csv.onclick = () => {
+    const cell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [["date", "weekday", "activity", "topic", "part", "minutes", "note"]];
+    for (const d of p.days) for (const b of d.blocks) rows.push([d.day, WEEKDAYS[weekday(d.day)], ACT_LABEL[b.act], b.topic ? topicTitle(b.topic) : blockTitle(b), b.node ? nodeTitle(b.node) : "", b.min, b.why]);
+    download(`pebc-schedule-${dayKey()}.csv`, rows.map(r => r.map(cell).join(",")).join("\r\n"), "text/csv");
+  };
   root.querySelectorAll("[data-weekly]").forEach(b => b.onclick = async () => { await record("set", { key: "weeklyMinutes", val: +b.dataset.weekly }); render.keepScroll = true; render(); });
   root.querySelectorAll("[data-wk]").forEach(b => b.onclick = async () => { await record("week", { w: b.dataset.wk, min: +b.dataset.min }); render.keepScroll = true; render(); });
 }
@@ -211,17 +302,34 @@ function estimateText(t, v) {
   const est = `<b>${hoursLabel(v.planned)}</b>`;
   if (v.own) return `Your own estimate: ${est}.`;
   const st = app.state.topics[t.id];
-  const ownEvidence = st && st.paceCov >= 0.05;
+  const ownEvidence = v.evidence;
   const practice = v.adapt === "extra" ? " Practice time is up because recent scores are under 60%." : v.adapt === "enough" ? " Practice time is down because scores are strong." : "";
   if (Math.abs(v.ratio - 1) < 0.08 && !practice)
     return `Estimated ${est}, as in the study plan.${ownEvidence ? " You're covering this topic at about the planned pace." : " It adjusts as you log study and say how much you've covered."}`;
   return `Estimated ${est} (study plan: ${t.hours} h). ${Math.abs(v.ratio - 1) >= 0.08 ? `Covering material is taking ${paceWords(v.ratio)}${ownEvidence ? " on this topic" : " on the topics so far"}.` : ""}${practice}`;
 }
 
+function partsCard(t, v) {
+  const bp = app.blueprint;
+  if (!tree.hasParts(bp, t.id)) return "";
+  const sm = tree.summary(bp, app.state, t.id, v);
+  const nearest = c => [0, 0.5, 1].reduce((a, b) => (Math.abs(b - c) < Math.abs(a - c) ? b : a));
+  return `<section class="card" id="parts">
+    <h2>Parts of this topic</h2>
+    <p class="muted small">${sm.covered} of ${sm.parts} parts covered. Mark each part as you go; the topic's coverage follows. You can also study a single part on a given day from <a href="#/day/${dayKey()}">the day's page</a>.</p>
+    <ul class="parts">${tree.descendants(bp, t.id).map(it => {
+      const s = tree.summary(bp, app.state, it.id), leaf = !it.children.length, now = nearest(s.cov);
+      return `<li class="part depth-${it.depth}"><span class="part-title">${esc(it.title)}</span><span class="pill f-${s.flag}">${FLAGS[s.flag]}</span>
+        ${leaf ? `<span class="seg mini" data-part="${it.id}">${[[0, "Not yet"], [0.5, "Partly"], [1, "Covered"]].map(([c, l]) => `<button data-c="${c}" class="${c === now ? "on" : ""}">${l}</button>`).join("")}</span>`
+          : `<span class="small muted">${s.covered}/${s.parts} · ${pct(s.cov)} <button class="link-btn" data-all="${it.id}">Mark all covered</button></span>`}</li>`;
+    }).join("")}</ul></section>`;
+}
+
 function topic(root, id) {
   const t = topicOf(id);
   if (!t) return go("plan");
   const v = app.plan.views[id];
+  const parted = tree.hasParts(app.blueprint, id);
   const logs = app.state.logs.filter(l => l.topic === id);
   const covSteps = [0, 0.25, 0.5, 0.75, 1];
   const nearest = covSteps.reduce((a, b) => (Math.abs(b - v.cov) < Math.abs(a - v.cov) ? b : a));
@@ -241,11 +349,12 @@ function topic(root, id) {
       <div class="actions"><a class="btn" href="#/log/${id}/${v.learned ? (v.practiceLeft > 0 ? "practice" : "review") : "learn"}">Log study</a>
         <button class="btn ghost" data-timer="${id}|${v.learned ? (v.practiceLeft > 0 ? "practice" : "review") : "learn"}">Start timer</button></div>
     </section>
+    ${partsCard(t, v)}
     <section class="card">
-      <h2>How much have you covered?</h2>
+      ${parted ? "" : `<h2>How much have you covered?</h2>
       <p class="muted small">Your own estimate of the first pass. Covered topics get spaced reviews.</p>
-      <div class="seg" id="cov">${covSteps.map(c => `<button data-cov="${c}" class="${c === nearest ? "on" : ""}">${pct(c)}</button>`).join("")}</div>
-      <h2 class="section-title">How do you feel about it?</h2>
+      <div class="seg" id="cov">${covSteps.map(c => `<button data-cov="${c}" class="${c === nearest ? "on" : ""}">${pct(c)}</button>`).join("")}</div>`}
+      <h2${parted ? "" : ' class="section-title"'}>How do you feel about it?</h2>
       <div class="seg" id="conf">${[1, 2, 3, 4].map(c => `<button data-conf="${c}" class="${v.conf === c ? "on" : ""}">${CONF[c]}</button>`).join("")}</div>
       <p class="muted small">Used until there are enough practice questions to go on.</p>
     </section>
@@ -270,6 +379,15 @@ function topic(root, id) {
   const topicEvent = async (fields, message) => { await record("topic", { topic: id, ...fields }); if (message) toast(message); render.keepScroll = true; render(); };
   root.querySelectorAll("[data-cov]").forEach(b => b.onclick = () => topicEvent({ cov: +b.dataset.cov }, +b.dataset.cov >= LEARNED ? "Covered. Reviews are now scheduled." : "Saved."));
   root.querySelectorAll("[data-conf]").forEach(b => b.onclick = () => topicEvent({ conf: +b.dataset.conf }));
+  root.querySelectorAll("[data-part] button").forEach(b => b.onclick = async () => {
+    await record("topic", { topic: b.parentElement.dataset.part, cov: +b.dataset.c });
+    render.keepScroll = true; render();
+  });
+  root.querySelectorAll("[data-all]").forEach(b => b.onclick = async () => {
+    for (const leaf of tree.index(app.blueprint).get(b.dataset.all).leaves) await record("topic", { topic: leaf, cov: 1 }, NOEV);
+    toast("Marked as covered.");
+    render.keepScroll = true; render();
+  });
   root.querySelector("#save-hours").onclick = () => {
     const h = +root.querySelector("#hours").value;
     if (!(h >= 0)) return toast("Enter the hours as a number.");
@@ -282,9 +400,11 @@ function topic(root, id) {
 }
 
 // ---------- log ----------
-function log(root, topicArg, actArg, minArg) {
+function log(root, topicArg, actArg, minArg, nodeArg) {
   const s = { day: dayKey(), act: ACTS[actArg] ? actArg : "learn", topic: topicArg && topicOf(topicArg) ? topicArg : (app.plan.today?.blocks?.find(b => b.topic)?.topic || "T01"),
-    min: +minArg > 0 ? +minArg : 30, covTouched: false, conf: null, src: "" };
+    min: +minArg > 0 ? +minArg : 30, covTouched: false, conf: null, src: "", node: "" };
+  const ix = tree.index(app.blueprint);
+  if (nodeArg && ix.get(nodeArg)?.topic === s.topic && nodeArg !== s.topic) s.node = nodeArg;
   if (s.act === "mock" && !(+minArg > 0)) s.min = 270;
   const options = app.blueprint.competencies.map(c => `<optgroup label="${esc(c.name)}">${app.blueprint.topics.filter(t => t.competency === c.id).map(t => `<option value="${t.id}">${esc(t.title)}</option>`).join("")}</optgroup>`).join("");
   root.innerHTML = `
@@ -296,6 +416,7 @@ function log(root, topicArg, actArg, minArg) {
       <div class="seg" id="act">${Object.entries(ACTS).map(([k, a]) => `<button data-act="${k}">${a.verb}</button>`).join("")}</div>
       <p class="muted small" id="act-detail"></p>
       <label class="field" id="topic-field">Topic <select id="topic">${options}</select></label>
+      <label class="field" id="node-field" hidden>Which part? <select id="node"></select></label>
       <label class="field" id="mock-field" hidden>Which mock? <input id="mock-name" list="mock-names" placeholder="e.g. PEBC sample exam"></label>
       <datalist id="mock-names"><option>PEBC sample exam</option><option>Pharmachieve mock</option><option>Practice exam</option></datalist>
       <h3 class="section-title">How long?</h3>
@@ -324,7 +445,17 @@ function log(root, topicArg, actArg, minArg) {
   const $ = sel => root.querySelector(sel);
   $("#topic").value = s.topic;
   const view = () => app.plan.views[s.topic];
+  const fillNodes = () => {
+    const parts = tree.descendants(app.blueprint, s.topic);
+    $("#node-field").hidden = !parts.length || s.act === "mock";
+    $("#node").innerHTML = `<option value="">The whole topic</option>${parts.map(it => `<option value="${it.id}">${"– ".repeat(it.depth - 1)}${esc(it.title)}</option>`).join("")}`;
+    $("#node").value = s.node;
+  };
   const suggestCov = () => {
+    if (s.node) {
+      const it = ix.get(s.node), cov = tree.summary(app.blueprint, app.state, s.node).cov;
+      return s.act === "learn" ? Math.min(1, cov + (it.hours ? s.min / (it.hours * 36) : 0)) : cov;
+    }
     const v = view();
     return s.act === "learn" ? Math.min(1, v.cov + (v.learnTarget ? s.min / v.learnTarget : 0)) : v.cov;
   };
@@ -336,6 +467,7 @@ function log(root, topicArg, actArg, minArg) {
     $("#act-detail").textContent = ACTS[s.act].detail;
     const mock = s.act === "mock";
     $("#topic-field").hidden = mock;
+    if (mock) $("#node-field").hidden = true;
     $("#mock-field").hidden = !mock;
     $("#q-field").hidden = !(s.act === "practice" || mock);
     $("#pct-field").hidden = !mock;
@@ -353,7 +485,8 @@ function log(root, topicArg, actArg, minArg) {
   root.querySelectorAll("[data-act]").forEach(b => b.onclick = () => { s.act = b.dataset.act; if (s.act === "mock" && s.min < 120) { s.min = 270; $("#min").value = 270; } sync(); });
   root.querySelectorAll("[data-min]").forEach(b => b.onclick = () => { s.min = +b.dataset.min; $("#min").value = s.min; sync(); });
   $("#min").oninput = e => { s.min = Math.max(0, +e.target.value || 0); sync(); };
-  $("#topic").onchange = e => { s.topic = e.target.value; s.covTouched = false; sync(); };
+  $("#topic").onchange = e => { s.topic = e.target.value; s.node = ""; s.covTouched = false; fillNodes(); sync(); };
+  $("#node").onchange = e => { s.node = e.target.value; s.covTouched = false; sync(); };
   $("#cov").oninput = () => { s.covTouched = true; $("#cov-label").textContent = `${$("#cov").value}%`; };
   root.querySelectorAll("[data-conf]").forEach(b => b.onclick = () => { s.conf = s.conf === +b.dataset.conf ? null : +b.dataset.conf; sync(); });
   root.querySelectorAll("[data-src]").forEach(b => b.onclick = () => { s.src = s.src === b.dataset.src ? "" : b.dataset.src; sync(); });
@@ -373,6 +506,7 @@ function log(root, topicArg, actArg, minArg) {
       if (!q && p !== "") fields.pct = clamp(Math.round(+p), 0, 100);
     } else {
       fields.topic = s.topic;
+      if (s.node) fields.node = s.node;
       if (s.conf) fields.conf = s.conf;
       if (s.act !== "review") {
         const cov = +$("#cov").value / 100;
@@ -388,6 +522,125 @@ function log(root, topicArg, actArg, minArg) {
     const after = app.plan.views[s.topic]?.learned;
     toast(!before && after && s.act !== "mock" ? `${topicTitle(s.topic)} covered. First review is scheduled.` : `Logged ${minutesLabel(min)}. ${note(app.learner, "logged", { seed: Date.now(), days: app.plan.daysLeft })}`, !before && after ? "cheer" : "");
     go("today");
+  };
+  fillNodes();
+  sync();
+}
+
+// ---------- change a day ----------
+const keyParts = key => { const [topic, node, act, fixed] = key.split("|"); return { topic: topic || null, node: node || "", act, fixed: fixed === "fixed" }; };
+const itemOf = id => { const it = tree.index(app.blueprint).get(id); return { topic: it.topic, node: it.depth ? id : "" }; };
+const validDay = d => /^\d{4}-\d\d-\d\d$/.test(d || "") && d >= dayKey() && app.plan.set.examDate && d < app.plan.set.examDate;
+
+async function postpone(day, b) {
+  if (b.fixed) await record("put", { day, topic: b.topic, node: b.node, act: b.act, min: 0 }, NOEV);
+  else await record("skip", { day, topic: b.topic }, NOEV);
+}
+
+// Puts `item` on `day`. When it replaces a block, that block moves into the item's next planned
+// slot (and the item leaves that slot); with no such slot the replaced block is postponed and the plan
+// fits it in later. Returns the day the replaced block moved to, if any.
+async function place(day, item, act, min, replaced = null) {
+  let movedTo = null;
+  if (replaced) {
+    // Find the slot first: every event rebuilds the plan, which would move it.
+    const later = app.plan.days.filter(d => d.day > day);
+    const exact = x => x.topic === item.topic && (x.node || "") === item.node;
+    const slot = later.find(d => d.blocks.some(exact)) || later.find(d => d.blocks.some(x => x.topic === item.topic));
+    const hit = slot ? slot.blocks.filter(x => (slot.blocks.some(exact) ? exact(x) : x.topic === item.topic)).map(x => ({ ...x })) : [];
+    await postpone(day, replaced);
+    if (slot) {
+      for (const x of hit) {
+        if (x.fixed) await record("put", { day: slot.day, topic: x.topic, node: x.node || "", act: x.act, min: 0 }, NOEV);
+        else await record("skip", { day: slot.day, topic: x.topic }, NOEV);
+      }
+      await record("put", { day: slot.day, topic: replaced.topic, node: replaced.node, act: replaced.act, min: replaced.min }, NOEV);
+      movedTo = slot.day;
+    }
+  }
+  await record("put", { day, topic: item.topic, node: item.node, act, min }, NOEV);
+  return movedTo;
+}
+
+function dayScreen(root, dayArg) {
+  const day = dayArg === "today" ? dayKey() : dayArg;
+  if (!validDay(day)) return go("plan");
+  const p = app.plan, d = p.days.find(x => x.day === day) || { day, blocks: [], cap: 0 };
+  const changed = !!(app.state.pins[day] && Object.keys(app.state.pins[day]).length) || !!app.state.skips[day]?.size;
+  const logged = day === dayKey() ? app.state.byDay[day] || 0 : 0;
+  const total = d.blocks.reduce((sum, b) => sum + b.min, 0);
+  const left = daysBetween(dayKey(), p.set.examDate) - daysBetween(dayKey(), day);
+  root.innerHTML = `
+    <header><a class="back" href="#/plan">← Plan</a><h1>${esc(longDate(day))}</h1>
+      <p class="muted">${day === dayKey() ? "Today · " : ""}${plural(left, "day")} before the exam${total ? ` · about ${minutesLabel(total)} planned` : ""}${logged ? ` · ${minutesLabel(logged)} already logged` : ""}</p></header>
+    <section class="card" id="day-card">
+      ${d.blocks.length ? blockList(d.blocks, { edit: true }) : `<p class="muted">${logged ? "Everything planned for today is done." : d.cap ? "Nothing planned." : "A rest day. You can still add something."}</p>`}
+      <div class="actions"><a class="btn" href="#/pick/${day}">Add a topic</a>${changed ? `<button class="btn ghost" id="reset-day">Back to the suggested plan</button>` : ""}</div>
+      <p class="muted small">Postpone moves a topic off this day and the plan fits it in later. Swap lets you choose something else for the slot: the topic you pick comes in, and the one you took out takes its place on the day the new one was planned.</p>
+    </section>`;
+  const find = key => { const k = keyParts(key); return d.blocks.find(b => b.topic === k.topic && (b.node || "") === k.node && b.act === k.act && !!b.fixed === k.fixed); };
+  root.querySelectorAll("[data-postpone]").forEach(b => b.onclick = async () => {
+    const block = find(b.dataset.postpone);
+    await postpone(day, block);
+    toast(`${blockTitle(block)} is postponed. The plan will fit it in later.`);
+    render.keepScroll = true; render();
+  });
+  root.querySelectorAll("[data-swap]").forEach(b => b.onclick = () => {
+    const k = find(b.dataset.swap);
+    go(`pick/${day}/${k.topic}/${k.node || "-"}/${k.act}${k.fixed ? "/fixed" : ""}`);
+  });
+  const reset = root.querySelector("#reset-day");
+  if (reset) reset.onclick = async () => { await record("reset", { day }, NOEV); toast("This day is back to the suggested plan."); render.keepScroll = true; render(); };
+}
+
+function pickScreen(root, dayArg, topicArg, nodeArg, actArg, fixedArg) {
+  const day = dayArg === "today" ? dayKey() : dayArg;
+  if (!validDay(day)) return go("plan");
+  const d = app.plan.days.find(x => x.day === day) || { blocks: [] };
+  const replaced = topicArg ? d.blocks.find(b => b.topic === topicArg && (b.node || "") === (nodeArg === "-" ? "" : nodeArg || "") && b.act === actArg && !!b.fixed === (fixedArg === "fixed")) : null;
+  const s = { item: "", act: "learn", min: replaced ? Math.round(replaced.min) : 45, touched: false };
+  root.innerHTML = `
+    <header><a class="back" href="#/day/${day}">← ${esc(dayName(day))}</a><h1>${replaced ? "Swap for another topic" : "Add a topic"}</h1>
+      <p class="muted">${esc(longDate(day))}</p></header>
+    ${replaced ? `<section class="card soft"><p>Replacing <b>${esc(blockTitle(replaced))}</b> (${minutesLabel(replaced.min)}). If the topic you pick is planned on a later day, that is where <b>${esc(blockTitle(replaced))}</b> goes instead.</p></section>` : ""}
+    <section class="card"><h2>Choose from the checklist</h2>
+      <p class="muted small">Tap a topic or one of its parts. The flag and percentage show how much you've covered; "planned" shows its next slot.</p>
+      <div id="checklist">${checklist({ pick: true, after: day })}</div></section>
+    <section class="card" id="pick-form">
+      <h3 class="section-title">What will you do?</h3>
+      <div class="seg" id="act">${["learn", "practice", "review"].map(a => `<button data-act="${a}">${ACTS[a].verb}</button>`).join("")}</div>
+      <h3 class="section-title">How long?</h3>
+      <div class="chips" id="mins">${[15, 30, 45, 60, 90, 120].map(m => `<button class="chip" data-min="${m}">${minutesLabel(m)}</button>`).join("")}</div>
+      <label class="field">Minutes <input type="number" id="min" min="5" max="480" value="${s.min}"></label>
+      <button class="btn big" id="go" disabled>${replaced ? "Swap it in" : "Add to this day"}</button>
+    </section>`;
+  bindChecklist(root);
+  const $ = sel => root.querySelector(sel);
+  const sync = () => {
+    root.querySelectorAll("[data-act]").forEach(b => b.classList.toggle("on", b.dataset.act === s.act));
+    root.querySelectorAll("[data-min]").forEach(b => b.classList.toggle("on", +b.dataset.min === s.min));
+    $("#go").disabled = !s.item;
+  };
+  root.querySelectorAll("input[name=item]").forEach(r => r.onchange = () => {
+    s.item = r.value;
+    const sm = tree.summary(app.blueprint, app.state, s.item, tree.index(app.blueprint).get(s.item).depth ? null : app.plan.views[s.item]);
+    s.act = sm.cov >= LEARNED ? "review" : "learn";
+    if (!s.touched && !replaced) { s.min = tree.suggestedMinutes(app.blueprint, s.item); $("#min").value = s.min; }
+    sync();
+  });
+  root.querySelectorAll("[data-act]").forEach(b => b.onclick = () => { s.act = b.dataset.act; sync(); });
+  root.querySelectorAll("[data-min]").forEach(b => b.onclick = () => { s.touched = true; s.min = +b.dataset.min; $("#min").value = s.min; sync(); });
+  $("#min").oninput = e => { s.touched = true; s.min = Math.max(0, +e.target.value || 0); sync(); };
+  $("#go").onclick = async () => {
+    if (!s.item) return;
+    if (!(s.min >= 5)) return toast("Choose at least 5 minutes.");
+    $("#go").disabled = true;
+    const item = itemOf(s.item);
+    const moved = await place(day, item, s.act, s.min, replaced);
+    const name = nodeTitle(s.item);
+    toast(!replaced ? `${name} added to ${dayName(day)}.`
+      : moved ? `Swapped. ${blockTitle(replaced)} moves to ${dayName(moved)}.` : `Swapped. ${blockTitle(replaced)} is postponed and the plan will fit it in later.`);
+    go(`day/${day}`);
   };
   sync();
 }
@@ -513,7 +766,7 @@ function setup(root) {
   const covOf = id => { const c = app.plan.views[id].cov; return c >= 0.9 ? "1" : c >= 0.5 ? "0.7" : c > 0 ? "0.3" : "0"; };
   // A profile can suggest starting values (exam date, weekly hours) for a first run.
   const d = app.learner.defaults || {};
-  const examValue = s.examDate || d.examDate || "";
+  const examValue = s.examDate || (officialFuture().has(d.examDate) ? d.examDate : "");
   const weeklyValue = (Number(s.weeklyMinutes) || Number(d.weeklyHours) * 60 || 600) / 60;
   const welcome = note(app.learner, "welcome"), signoff = note(app.learner, "signoff");
   root.innerHTML = `
@@ -521,8 +774,8 @@ function setup(root) {
     <section class="card note"><p class="note-text">${esc(welcome)}</p>${signoff ? `<p class="note-sign">${esc(signoff)}</p>` : ""}</section>
     <section class="card">
       <h2>1. When is your exam?</h2>
-      <input type="date" id="exam" value="${esc(examValue)}" min="${dayKey()}">
-      <p class="muted small">PEBC Qualifying Exam Part I (MCQ). Check the date in your PEBC account.</p>
+      <select id="exam">${examOptions(examValue)}</select>
+      <p class="muted small" id="exam-note">${esc(examNote(examValue))}</p>
     </section>
     <section class="card">
       <h2>2. How much time can you study?</h2>
@@ -540,6 +793,7 @@ function setup(root) {
     </section>
     <button class="btn big" id="build">Build my plan</button>
     <p class="error small" id="msg"></p>`;
+  bindExamPicker(root);
   root.querySelectorAll("[data-d]").forEach(b => b.onclick = () => b.classList.toggle("on"));
   root.querySelectorAll(".seg.mini button").forEach(b => b.onclick = () => b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)));
   root.querySelector("#build").onclick = async () => {
@@ -547,7 +801,7 @@ function setup(root) {
     const weekly = Math.round(+root.querySelector("#weekly").value * 60);
     const chosen = [...root.querySelectorAll("[data-d].on")].map(b => +b.dataset.d);
     const msg = root.querySelector("#msg");
-    if (!exam || exam <= dayKey()) return (msg.textContent = "Choose an exam date in the future.");
+    if (!exam || exam <= dayKey()) return (msg.textContent = "Choose your exam day from the list.");
     if (!(weekly > 0)) return (msg.textContent = "Enter your weekly hours.");
     if (!chosen.length) return (msg.textContent = "Choose at least one study day.");
     root.querySelector("#build").disabled = true;
@@ -573,7 +827,8 @@ function settings(root) {
     <header><h1>Settings</h1></header>
     <section class="card">
       <h2>Exam and time</h2>
-      <label class="field">Exam date <input type="date" id="exam" value="${esc(s.examDate || "")}"></label>
+      <label class="field">Exam day <select id="exam">${examOptions(s.examDate || "")}</select></label>
+      <p class="muted small" id="exam-note">${esc(examNote(s.examDate || ""))}</p>
       <label class="field">Hours in a usual week <input type="number" id="weekly" min="1" max="80" step="0.5" value="${set.weekly / 60}"></label>
       <p class="small">Study days</p>
       <div class="chips" id="days">${WEEKDAYS.map((d, i) => `<button class="chip${set.days.includes(i) ? " on" : ""}" data-d="${i}">${d}</button>`).join("")}</div>
@@ -598,6 +853,7 @@ function settings(root) {
         <button class="btn small danger" id="disconnect">Disconnect</button></details>
     </section>
     <section class="card"><h2>About</h2><p class="muted small">Topics and planned hours come from your study plan; each competency's share is from the PEBC 2026 blueprint (Part I). Topic list published ${esc(app.blueprint.built || "")}.</p></section>`;
+  bindExamPicker(root);
   root.querySelectorAll("[data-d]").forEach(b => b.onclick = () => b.classList.toggle("on"));
   root.querySelector("#save").onclick = async () => {
     const exam = root.querySelector("#exam").value, weekly = Math.round(+root.querySelector("#weekly").value * 60);
@@ -606,7 +862,7 @@ function settings(root) {
     const list = root.querySelector("#resources").value.split(",").map(x => x.trim()).filter(Boolean).slice(0, 12);
     if (!days.length) return toast("Choose at least one study day.");
     const opts = { celebrate: false };
-    if (exam !== (s.examDate || "")) await record("set", { key: "examDate", val: exam }, opts);
+    if (exam && exam !== (s.examDate || "")) await record("set", { key: "examDate", val: exam }, opts);
     if (weekly > 0 && weekly !== set.weekly) await record("set", { key: "weeklyMinutes", val: weekly }, opts);
     if (days.join() !== set.days.join()) await record("set", { key: "studyDays", val: days }, opts);
     if (Math.abs(target - set.target) > 0.001) await record("set", { key: "target", val: target }, opts);
@@ -675,4 +931,4 @@ function noContent(root) {
   root.innerHTML = `<header><h1>Almost there</h1></header><section class="card"><p>${esc(app.contentError || "Connect to the internet once so this device can download the plan's topic list.")}</p><button class="btn" onclick="location.reload()">Try again</button></section>`;
 }
 
-export const screens = { today, plan, topic, log, progress, history, setup, settings, connect, learners, noContent };
+export const screens = { today, plan, topic, day: dayScreen, pick: pickScreen, log, progress, history, setup, settings, connect, learners, noContent };

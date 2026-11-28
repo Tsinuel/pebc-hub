@@ -7,7 +7,12 @@ import { dayKey, weekOf } from "./util.js";
 //          a study session. cov = share of the topic covered so far (0-1), conf = 1-4 self-rating,
 //          q/ok = practice questions done/correct, pct = mock score when only a percentage is known.
 //  undo    {ref}                        removes a logged session entered by mistake
-//  topic   {topic, hours?, skip?, pin?, cov?, conf?}   per-topic changes; each field: last write wins
+//          node = a subtopic or sub-subtopic ID (e.g. T01.2.1) the session was about; topic stays the top-level topic.
+//  topic   {topic, hours?, skip?, pin?, cov?, conf?}   per-topic changes; each field: last write wins.
+//          topic may be a subtopic ID (T01.2), in which case only cov and conf apply to that part.
+//  put     {day, topic, node?, act, min}  she chose to study this on that day (min 0 takes it back off)
+//  skip    {day, topic, off?}             keep this topic off that day (postponed); off:true undoes it
+//  reset   {day}                          forget her changes to that day and go back to the suggested plan
 //  set     {key, val}                   setting; last write wins
 //  week    {w, min}                     available minutes for the week starting Monday w
 //  migrated {from}
@@ -19,6 +24,7 @@ export const ACTS = {
 };
 export const CONF = { 1: "Lost", 2: "Shaky", 3: "Okay", 4: "Solid" };
 export const LEARNED = 0.9;
+export const pinKey = (topic, node, act) => `${topic || ""}|${node || ""}|${act}`;
 
 const order = (a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : a.id < b.id ? -1 : 1);
 
@@ -32,14 +38,19 @@ function emptyTopic() {
   };
 }
 
+function emptyNode() {
+  return { cov: 0, covSet: false, conf: null, learnedDay: null, min: 0, logs: 0, lastDay: null, q: 0, ok: 0, reviews: [] };
+}
+
 export function fold(events) {
   const list = events.slice().sort(order);
   const undone = new Set(list.filter(e => e.k === "undo").map(e => e.ref));
   const state = {
-    settings: {}, weeks: {}, topics: {}, logs: [], mocks: [], byDay: {}, migrated: new Set(),
+    settings: {}, weeks: {}, topics: {}, nodes: {}, pins: {}, skips: {}, doneBy: {}, logs: [], mocks: [], byDay: {}, migrated: new Set(),
     pending: 0, totalMin: 0, questions: 0, correct: 0, firstDay: null, lastDay: null,
   };
   const topic = id => (state.topics[id] ||= emptyTopic());
+  const node = id => (state.nodes[id] ||= emptyNode());
   for (const ev of list) {
     if (ev.pending) state.pending++;
     switch (ev.k) {
@@ -48,7 +59,7 @@ export function fold(events) {
         const min = Math.max(0, Number(ev.min) || 0);
         const day = ev.day || dayKey(Date.parse(ev.t));
         const entry = { id: ev.id, t: ev.t, day, topic: ev.topic || null, act: ev.act, min, q: Number(ev.q) || 0, ok: Number(ev.ok) || 0,
-          cov: ev.cov ?? null, conf: ev.conf ?? null, src: ev.src || "", note: ev.note || "", pct: ev.pct ?? null, name: ev.name || "", m: ev.m || "" };
+          cov: ev.cov ?? null, conf: ev.conf ?? null, src: ev.src || "", note: ev.note || "", pct: ev.pct ?? null, name: ev.name || "", m: ev.m || "", node: ev.node || "" };
         state.logs.push(entry);
         state.totalMin += min;
         if (min > 0) {
@@ -67,22 +78,41 @@ export function fold(events) {
         tp.min += min;
         tp.logs++;
         if (!tp.lastDay || day > tp.lastDay) tp.lastDay = day;
+        const nd = entry.node ? node(entry.node) : null;
+        if (ACTS[entry.act] && entry.act !== "mock") {
+          const done = (state.doneBy[day] ||= {}), key = pinKey(entry.topic, entry.node, entry.act);
+          done[key] = (done[key] || 0) + min;
+        }
+        if (nd) {
+          nd.min += min; nd.logs++;
+          if (!nd.lastDay || day > nd.lastDay) nd.lastDay = day;
+          if (entry.act === "practice" && entry.q) { nd.q += entry.q; nd.ok += Math.min(entry.ok, entry.q); }
+          if (entry.act === "review") nd.reviews.push(day);
+          if (entry.conf) nd.conf = Number(entry.conf);
+          if (entry.cov !== null) setCoverage(nd, Number(entry.cov), day);
+        }
         if (entry.act === "learn") {
           if (tp.covStart === null) tp.covStart = tp.covSet ? tp.cov : 0;
           tp.learnMin += min;
-          if (entry.cov !== null) { tp.paceMin = tp.learnMin; tp.paceCov = Math.max(0, Math.min(1, Number(entry.cov)) - tp.covStart); }
+          if (entry.cov !== null && !nd) { tp.paceMin = tp.learnMin; tp.paceCov = Math.max(0, Math.min(1, Number(entry.cov)) - tp.covStart); }
         }
         if (entry.act === "practice") {
           tp.practiceMin += min;
           if (entry.q) { tp.q += entry.q; tp.ok += Math.min(entry.ok, entry.q); tp.practice.push({ day, q: entry.q, ok: Math.min(entry.ok, entry.q) }); }
         }
         if (entry.act === "review") { tp.reviewMin += min; tp.reviews.push(day); }
-        if (entry.cov !== null) setCoverage(tp, Number(entry.cov), day);
-        if (entry.conf) tp.conf = Number(entry.conf);
+        if (entry.cov !== null && !nd) setCoverage(tp, Number(entry.cov), day);
+        if (entry.conf && !nd) tp.conf = Number(entry.conf);
         break;
       }
       case "topic": {
         if (!ev.topic) break;
+        if (ev.topic.includes(".")) {      // a subtopic: only coverage and confidence
+          const nd = node(ev.topic);
+          if ("conf" in ev) nd.conf = ev.conf ? Number(ev.conf) : null;
+          if ("cov" in ev) setCoverage(nd, Number(ev.cov), dayKey(Date.parse(ev.t)));
+          break;
+        }
         const tp = topic(ev.topic);
         if ("hours" in ev) tp.hours = ev.hours === null ? null : Number(ev.hours);
         if ("skip" in ev) tp.skip = !!ev.skip;
@@ -91,12 +121,27 @@ export function fold(events) {
         if ("cov" in ev) setCoverage(tp, Number(ev.cov), dayKey(Date.parse(ev.t)));
         break;
       }
+      case "put": {
+        if (!ev.day || !ev.act) break;
+        const day = (state.pins[ev.day] ||= {}), key = pinKey(ev.topic, ev.node, ev.act);
+        if (Number(ev.min) > 0) day[key] = { topic: ev.topic || null, node: ev.node || "", act: ev.act, min: Number(ev.min) };
+        else delete day[key];
+        break;
+      }
+      case "skip": {
+        if (!ev.day || !ev.topic) break;
+        const set = (state.skips[ev.day] ||= new Set());
+        if (ev.off) set.delete(ev.topic); else set.add(ev.topic);
+        break;
+      }
+      case "reset": delete state.pins[ev.day]; delete state.skips[ev.day]; break;
       case "set": state.settings[ev.key] = ev.val; break;
       case "week": state.weeks[ev.w] = ev.min === null ? undefined : Number(ev.min); break;
       case "migrated": state.migrated.add(ev.from); break;
     }
   }
   for (const tp of Object.values(state.topics)) tp.reviews.sort();
+  for (const nd of Object.values(state.nodes)) nd.reviews.sort();
   state.logs.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : a.t < b.t ? 1 : -1));
   state.mocks.sort((a, b) => (a.day < b.day ? -1 : 1));
   return state;

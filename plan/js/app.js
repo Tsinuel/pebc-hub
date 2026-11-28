@@ -14,6 +14,7 @@ export const app = {
   sync: { state: "idle", message: "", last: null },
 };
 window.PEBCPLAN = app;     // for the self-test
+app.record = (...args) => record(...args);
 
 const view = () => document.getElementById("view");
 
@@ -99,7 +100,7 @@ export async function syncNow({ pullFirst = true } = {}) {
 const TIMER = "pebcplan-timer";
 export const timer = {
   get() { try { return JSON.parse(localStorage.getItem(TIMER) || "null"); } catch { return null; } },
-  start(topic, act) { localStorage.setItem(TIMER, JSON.stringify({ start: Date.now(), topic, act })); },
+  start(topic, act, node = "") { localStorage.setItem(TIMER, JSON.stringify({ start: Date.now(), topic, act, node })); },
   stop() { const t = timer.get(); localStorage.removeItem(TIMER); return t ? { ...t, min: Math.max(1, Math.round((Date.now() - t.start) / 60000)) } : null; },
 };
 
@@ -120,7 +121,7 @@ export function render() {
   if (!app.blueprint) return screens.noContent(view());
   if (!app.state.settings.setupDone && name !== "settings") return screens.setup(view());
   nav.hidden = name === "setup";
-  const tab = { topic: "plan", history: "progress", settings: "" }[name] ?? name;
+  const tab = { topic: "plan", day: "plan", pick: "plan", history: "progress", settings: "" }[name] ?? name;
   for (const a of nav.querySelectorAll("a")) a.classList.toggle("on", a.dataset.route === tab);
   (screens[name] || screens.today)(view(), ...args);
   if (!render.keepScroll) window.scrollTo(0, 0);

@@ -1,10 +1,10 @@
 /* PEBC Plan offline shell.
  * App files: network first, cached copy when offline. The plan and progress are kept by the
  * app itself in IndexedDB, so this worker never sees private data. */
-const SHELL = "pebcplan-shell-v1";
+const SHELL = "pebcplan-shell-v2";
 const FILES = ["./", "index.html", "styles.css", "manifest.webmanifest", "icon-192.png",
   "js/app.js", "js/screens.js", "js/data.js", "js/remote.js", "js/store.js",
-  "js/model.js", "js/planner.js", "js/badges.js", "js/notes.js", "js/util.js"];
+  "js/model.js", "js/tree.js", "js/planner.js", "js/badges.js", "js/notes.js", "js/util.js"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(SHELL).then(cache => cache.addAll(FILES)).catch(() => {}).then(() => self.skipWaiting()));

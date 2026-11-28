@@ -7,8 +7,13 @@
 // widening gaps (about 7, 21 and 45 days; sooner when practice is weak, later when strong).
 // The last 10-21 days before the exam are the final phase: timed mock exams, then a final
 // review of every topic, weakest and heaviest first.
+//
+// The learner can change any day: she can put a topic (or a subtopic) on a day ("put"), or keep
+// a topic off a day ("skip", a postponement). Those choices are fixed points; everything else is
+// still planned around them, and the time she chose counts as done work.
 import { addDays, daysBetween, dayKey, weekOf, weekday, clamp } from "./util.js";
-import { LEARNED, minutesInWeek, recentAccuracy } from "./model.js";
+import { LEARNED, minutesInWeek, recentAccuracy, pinKey } from "./model.js";
+import { coverage, learnedDay, hasParts } from "./tree.js";
 
 export const SPLIT = { learn: 0.6, practice: 0.4 };
 export const REVIEW_GAPS = [7, 21, 45];
@@ -16,6 +21,7 @@ export const MOCK_MIN = 270, MOCK_REVIEW_MIN = 90;
 const CONF_QUALITY = { 1: 0.45, 2: 0.6, 3: 0.72, 4: 0.85 };
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const round5 = x => Math.round(x / 5) * 5;
+const NONE = new Set();
 
 export function settingsOf(state) {
   const s = state.settings;
@@ -35,13 +41,27 @@ const EMPTY = { hours: null, skip: false, pin: 0, cov: 0, covSet: false, conf: n
 // estimates, from every topic with coverage reports. Starts at 1 (as planned) and moves only
 // as evidence builds up; capped between half and double.
 const PACE_PRIOR = 240, TOPIC_PRIOR = 120;
+
+// What is known about a topic that is tracked by its parts: coverage from the parts, and (for pace)
+// the learning time against it. Null when the topic has no parts or nothing has been recorded.
+export function partsOf(blueprint, state, topic, tp = EMPTY) {
+  if (!hasParts(blueprint, topic.id)) return null;
+  const cov = coverage(blueprint, state, topic.id);
+  if (cov === null) return null;
+  const own = tp.paceCov >= 0.05;
+  return { cov, day: learnedDay(blueprint, state, topic.id), paceMin: own ? tp.paceMin : tp.learnMin, paceCov: own ? tp.paceCov : cov };
+}
+
 export function learningPace(blueprint, state) {
   let spent = 0, planned = 0, topics = 0;
   for (const t of blueprint.topics) {
     const tp = state.topics[t.id];
-    if (!tp || tp.hours !== null || tp.paceCov < 0.05 || tp.paceMin <= 0) continue;
-    spent += tp.paceMin;
-    planned += tp.paceCov * t.hours * 60 * SPLIT.learn;
+    if (!tp || tp.hours !== null) continue;
+    const parts = partsOf(blueprint, state, t, tp);
+    const min = parts ? parts.paceMin : tp.paceMin, cov = parts ? parts.paceCov : tp.paceCov;
+    if (cov < 0.05 || min <= 0) continue;
+    spent += min;
+    planned += cov * t.hours * 60 * SPLIT.learn;
     topics++;
   }
   return { ratio: clamp((spent + PACE_PRIOR) / (planned + PACE_PRIOR), 0.5, 2), topics, spent, planned };
@@ -49,13 +69,16 @@ export function learningPace(blueprint, state) {
 
 // Each topic's estimate moves with progress: the overall pace, refined by the topic's own
 // evidence. A learner's own figure for a topic replaces the estimate entirely.
-export function topicView(topic, tp = EMPTY, today = dayKey(), pace = 1) {
+export function topicView(topic, tp = EMPTY, today = dayKey(), pace = 1, parts = null) {
   const own = tp.hours !== null && tp.hours !== undefined;
   const base = Math.max(0, (own ? tp.hours : topic.hours) * 60);
-  const ratio = own ? 1 : clamp((tp.paceMin + TOPIC_PRIOR * pace) / (tp.paceCov * base * SPLIT.learn + TOPIC_PRIOR), 0.5, 2.5);
+  const paceMin = parts ? parts.paceMin : tp.paceMin, paceCov = parts ? parts.paceCov : tp.paceCov;
+  const ratio = own ? 1 : clamp((paceMin + TOPIC_PRIOR * pace) / (paceCov * base * SPLIT.learn + TOPIC_PRIOR), 0.5, 2.5);
   const learnTarget = base * SPLIT.learn * ratio;
   // Without an explicit "how much is covered", estimate from time spent, but never call it finished.
-  const cov = tp.covSet ? tp.cov : Math.min(0.8, learnTarget ? tp.learnMin / learnTarget : 0);
+  // A topic tracked by its parts takes its coverage from them.
+  const cov = parts ? parts.cov : tp.covSet ? tp.cov : Math.min(0.8, learnTarget ? tp.learnMin / learnTarget : 0);
+  const learnedOn = parts ? (parts.cov >= LEARNED ? parts.day || tp.learnedDay || today : null) : tp.learnedDay;
   const recent = recentAccuracy(tp);
   let practiceTarget = base * SPLIT.practice, adapt = null;
   if (recent.q >= 20 && recent.acc < 0.6) { practiceTarget *= 1.4; adapt = "extra"; }
@@ -66,10 +89,10 @@ export function topicView(topic, tp = EMPTY, today = dayKey(), pace = 1) {
   const quality = recent.q >= 10 ? recent.acc : tp.conf ? CONF_QUALITY[tp.conf] : null;
   const factor = quality === null ? 1 : quality < 0.6 ? 0.6 : quality >= 0.8 ? 1.4 : 1;
   const learned = cov >= LEARNED;
-  const reviewsSince = learned && tp.learnedDay ? tp.reviews.filter(d => d >= tp.learnedDay) : [];
+  const reviewsSince = learned && learnedOn ? tp.reviews.filter(d => d >= learnedOn) : [];
   let nextReview = null;
   if (learned && reviewsSince.length < REVIEW_GAPS.length) {
-    const from = reviewsSince.at(-1) || tp.learnedDay || today;
+    const from = reviewsSince.at(-1) || learnedOn || today;
     nextReview = addDays(from, Math.round(REVIEW_GAPS[reviewsSince.length] * factor));
   }
   let status;
@@ -81,10 +104,10 @@ export function topicView(topic, tp = EMPTY, today = dayKey(), pace = 1) {
   else if (quality !== null && quality >= 0.75 && reviewsSince.length >= 1) status = "solid";
   else status = "reviewing";
   return {
-    id: topic.id, topic, planned, base, ratio, own, learnTarget, practiceTarget, cov, learnLeft, practiceLeft, adapt,
+    id: topic.id, topic, planned, base, ratio, own, evidence: paceCov >= 0.05, byParts: !!parts, learnTarget, practiceTarget, cov, learnLeft, practiceLeft, adapt,
     acc: recent.acc, q: recent.q, totalQ: tp.q, conf: tp.conf, quality, factor, learned,
     reviewsDone: reviewsSince.length, nextReview, reviewBlock: clamp(round5(planned * 0.08), 20, 60),
-    status, skip: tp.skip, pin: tp.pin, min: tp.min, lastDay: tp.lastDay, learnedDay: tp.learnedDay,
+    status, skip: tp.skip, pin: tp.pin, min: tp.min, lastDay: tp.lastDay, learnedDay: learnedOn,
   };
 }
 
@@ -139,7 +162,7 @@ export function buildPlan(blueprint, state, now = Date.now()) {
   const today = dayKey(now);
   const pace = learningPace(blueprint, state);
   const views = {};
-  for (const t of blueprint.topics) views[t.id] = topicView(t, state.topics[t.id], today, pace.ratio);
+  for (const t of blueprint.topics) views[t.id] = topicView(t, state.topics[t.id], today, pace.ratio, partsOf(blueprint, state, t, state.topics[t.id]));
   const gapDays = state.lastDay ? daysBetween(state.lastDay, today) : null;
   const base = { set, todayKey: today, views, pace, gapDays, days: [], weeks: [], skipped: [], depth: 1, needed: 0, usable: 0 };
   if (!set.examDate) return { ...base, phase: "unset" };
@@ -211,25 +234,48 @@ export function buildPlan(blueprint, state, now = Date.now()) {
   const days = [];
   for (const { day, cap } of caps) {
     const blocks = [];
-    const add = (topic, act, min, why = "") => {
+    const add = (topic, act, min, why = "", node = "", fixed = false) => {
       min = Math.round(min);
       if (min <= 0) return;
-      const same = blocks.find(b => b.topic === topic && b.act === act);
-      if (same) same.min += min; else blocks.push({ topic, act, min, why });
+      const same = blocks.find(b => b.topic === topic && b.act === act && b.node === node && b.fixed === fixed);
+      if (same) same.min += min; else blocks.push({ topic, act, min, why, node, fixed });
     };
     const inFinal = day >= finalStart;
-    if (cap <= 0) { days.push({ day, cap: 0, blocks, final: inFinal }); continue; }
-    let left = cap;
+    const skipDay = state.skips[day] || NONE;
+
+    // What she chose for this day comes first. It counts as work done, and today it comes off
+    // whatever she has already logged for it.
+    let fixedMin = 0;
+    for (const pin of Object.values(state.pins[day] || {})) {
+      if (pin.topic && !views[pin.topic]) continue;
+      let m = pin.min - (day === today ? state.doneBy[today]?.[pinKey(pin.topic, pin.node, pin.act)] || 0 : 0);
+      m = Math.round(m);
+      if (m <= 0) continue;
+      add(pin.topic, pin.act, m, "You chose this", pin.node, true);
+      fixedMin += m;
+      const w = work[pin.topic], r = rev[pin.topic];
+      if (w && (pin.act === "learn" || pin.act === "practice")) {
+        w[pin.act] = Math.max(0, w[pin.act] - m);
+        if (pin.act === "learn" && w.learn < 1 && !r.learned) { r.learned = true; r.next = addDays(day, Math.round(REVIEW_GAPS[0] * r.factor)); }
+      } else if (r && pin.act === "review" && r.next) {
+        r.k++;
+        r.next = r.k < REVIEW_GAPS.length ? addDays(day, Math.round(REVIEW_GAPS[r.k] * r.factor)) : null;
+      }
+    }
+    if (cap <= 0 && !fixedMin) { days.push({ day, cap: 0, blocks, final: inFinal }); continue; }
+    const dayCap = Math.max(cap, fixedMin);
+    let left = Math.max(0, cap - fixedMin);
     if (mockDays.has(day)) {
       add(null, "mock", MOCK_MIN, "Full timed mock, exam conditions");
-      days.push({ day, cap, blocks, final: true, mock: true });
+      blocks.sort((a, b) => (b.act === "mock" ? 1 : 0) - (a.act === "mock" ? 1 : 0));
+      days.push({ day, cap: dayCap, blocks, final: true, mock: true });
       mockReviewDue = true;
       continue;
     }
     if (mockReviewDue) { const m = Math.min(left, MOCK_REVIEW_MIN); add(null, "mockreview", m, "Go through every question you missed"); left -= m; mockReviewDue = false; }
 
     // Reviews that are due, oldest first, up to half the day.
-    const due = Object.entries(rev).filter(([, r]) => r.next && r.next <= day).sort((a, b) => (a[1].next < b[1].next ? -1 : 1));
+    const due = Object.entries(rev).filter(([id, r]) => r.next && r.next <= day && !skipDay.has(id)).sort((a, b) => (a[1].next < b[1].next ? -1 : 1));
     for (const [id, r] of due) {
       if (left < 15 || left < cap * 0.5) break;
       const m = Math.min(r.block, left);
@@ -245,6 +291,7 @@ export function buildPlan(blueprint, state, now = Date.now()) {
       let used = 0;
       for (const v of streams[s]) {
         if (share - used < 5) break;
+        if (skipDay.has(v.id)) continue;
         const w = work[v.id];
         for (const act of ["learn", "practice"]) {
           if (share - used < 5 || w[act] < 1) continue;
@@ -278,13 +325,15 @@ export function buildPlan(blueprint, state, now = Date.now()) {
         while (left >= 15) {
           if (!sweep.length) refillSweep();
           if (!sweep.length) break;
-          const v = sweep.shift();
+          const at = sweep.findIndex(x => !skipDay.has(x.id));
+          if (at < 0) break;
+          const v = sweep.splice(at, 1)[0];
           const m = Math.min(left, sweepBlock(v));
           add(v.id, "review", m, "Final review");
           left -= m;
         }
       } else {
-        const pool = active.filter(v => !skipped.includes(v.id) && (rev[v.id].learned || v.cov > 0)).sort((a, b) => weakness(b) - weakness(a));
+        const pool = active.filter(v => !skipped.includes(v.id) && !skipDay.has(v.id) && (rev[v.id].learned || v.cov > 0)).sort((a, b) => weakness(b) - weakness(a));
         if (pool.length) {
           const v = pool[strengthenTurn++ % Math.min(3, pool.length)];
           add(v.id, "practice", left, "Spare time: strengthen a weaker, heavier topic");
@@ -292,7 +341,8 @@ export function buildPlan(blueprint, state, now = Date.now()) {
         }
       }
     }
-    days.push({ day, cap, blocks, final: inFinal });
+    blocks.sort((a, b) => (b.fixed ? 1 : 0) - (a.fixed ? 1 : 0));      // her choices first
+    days.push({ day, cap: dayCap, blocks, final: inFinal });
   }
 
   // ---------- weeks ----------
