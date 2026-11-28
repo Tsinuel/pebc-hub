@@ -73,6 +73,8 @@ export function renderStatus() {
   }[app.sync.state] || "";
   el.dataset.state = app.sync.state;
   el.title = app.sync.message || "";
+  el.onclick = app.sync.state === "error" || app.sync.state === "offline" ? () => go("settings") : null;
+  el.style.cursor = el.onclick ? "pointer" : "";
 }
 
 let pushTimer = null;
@@ -163,6 +165,14 @@ async function loadBlueprint() {
     app.blueprint = await data.cachedBlueprint();
     if (!app.blueprint) { app.contentError = error.message; return; }
     if (error.status === 0) setSync("offline", error.message);
+  }
+  // PEBC's published exam days are public and ship with the app, so choosing the exam day works even
+  // when this device has an older cached topic list or can't reach the private repository.
+  if (!app.blueprint.exam?.sittings?.length) {
+    try {
+      const dates = await (await fetch("exam-dates.json", { cache: "no-cache" })).json();
+      app.blueprint = { ...app.blueprint, exam: { ...(app.blueprint.exam || {}), sittings: dates.sittings, datesSource: dates.source, datesChecked: dates.checked } };
+    } catch { /* offline with no copy: the list stays empty */ }
   }
 }
 

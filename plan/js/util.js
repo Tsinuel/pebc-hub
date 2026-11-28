@@ -79,5 +79,17 @@ export function hoursLabel(min) {
   const h = min / 60;
   return `${h >= 10 || Number.isInteger(h) ? Math.round(h) : h.toFixed(1)} h`;
 }
+// "2 months 13 days" from one day to a later one: whole calendar months first, then the remaining days.
+export function untilLabel(fromKey, toKey) {
+  const [fy, fm, fd] = fromKey.split("-").map(Number), [ty, tm, td] = toKey.split("-").map(Number);
+  if (toKey < fromKey) return "";
+  let months = (ty - fy) * 12 + (tm - fm);
+  if (td < fd) months--;
+  const lastOf = (y, m) => new Date(y, m, 0).getDate();            // m is 1-12
+  const at = (n) => { const t = new Date(fy, fm - 1 + n, 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(Math.min(fd, lastOf(t.getFullYear(), t.getMonth() + 1)))}`; };
+  const days = daysBetween(at(Math.max(0, months)), toKey);
+  const parts = [months > 0 ? plural(months, "month") : "", days > 0 ? plural(days, "day") : ""].filter(Boolean);
+  return parts.join(" ") || "today";
+}
 export const pct = x => `${Math.round(x * 100)}%`;
 export const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));

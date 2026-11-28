@@ -1,0 +1,104 @@
+{
+ "source": "https://pebc.ca/general-informations/examination-dates-and-fees/",
+ "title": "Schedule of Examinations for Pharmacists - 2026/2027",
+ "checked": "2026-11-27",
+ "note": "Part I (MCQ) days exactly as printed by PEBC. Each candidate sits on one day inside the window. Re-check the source page and rebuild (tools/planner/build_planner.py) whenever PEBC publishes new sittings.",
+ "sittings": [
+  {
+   "id": "2026-11",
+   "name": "November 2026",
+   "partI": "Monday-Friday, November 2-6, 2026",
+   "mcq": [
+    "2026-11-02",
+    "2026-11-03",
+    "2026-11-04",
+    "2026-11-05",
+    "2026-11-06"
+   ],
+   "deadline": "2026-08-06",
+   "partIOnly": false
+  },
+  {
+   "id": "2027-02",
+   "name": "February 2027",
+   "partI": "February 10-12, 16-20, 22-25, 2027",
+   "mcq": [
+    "2027-02-10",
+    "2027-02-11",
+    "2027-02-12",
+    "2027-02-16",
+    "2027-02-17",
+    "2027-02-18",
+    "2027-02-19",
+    "2027-02-20",
+    "2027-02-22",
+    "2027-02-23",
+    "2027-02-24",
+    "2027-02-25"
+   ],
+   "deadline": "2026-11-19",
+   "partIOnly": false
+  },
+  {
+   "id": "2027-05",
+   "name": "May 2027",
+   "partI": "May 12-14, 17-21, 25-29, 31, 2027",
+   "mcq": [
+    "2027-05-12",
+    "2027-05-13",
+    "2027-05-14",
+    "2027-05-17",
+    "2027-05-18",
+    "2027-05-19",
+    "2027-05-20",
+    "2027-05-21",
+    "2027-05-25",
+    "2027-05-26",
+    "2027-05-27",
+    "2027-05-28",
+    "2027-05-29",
+    "2027-05-31"
+   ],
+   "deadline": "2027-02-18",
+   "partIOnly": false
+  },
+  {
+   "id": "2027-07",
+   "name": "July 2027 (Part I only)",
+   "partI": "July 12-16, 19-21, 22, 23, 2027",
+   "mcq": [
+    "2027-07-12",
+    "2027-07-13",
+    "2027-07-14",
+    "2027-07-15",
+    "2027-07-16",
+    "2027-07-19",
+    "2027-07-20",
+    "2027-07-21",
+    "2027-07-22",
+    "2027-07-23"
+   ],
+   "deadline": "2027-05-13",
+   "partIOnly": true
+  },
+  {
+   "id": "2027-11",
+   "name": "November 2027",
+   "partI": "November 1-5, 7-10, 12, 2027",
+   "mcq": [
+    "2027-11-01",
+    "2027-11-02",
+    "2027-11-03",
+    "2027-11-04",
+    "2027-11-05",
+    "2027-11-07",
+    "2027-11-08",
+    "2027-11-09",
+    "2027-11-10",
+    "2027-11-12"
+   ],
+   "deadline": "2027-08-05",
+   "partIOnly": false
+  }
+ ]
+}

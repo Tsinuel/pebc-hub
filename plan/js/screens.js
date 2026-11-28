@@ -7,7 +7,7 @@ import { STATUS } from "./planner.js";
 import * as tree from "./tree.js";
 import { FLAGS } from "./tree.js";
 import { note } from "./notes.js";
-import { esc, plural, minutesLabel, hoursLabel, pct, dayKey, addDays, weekOf, shortDate, longDate, daysBetween, weekday, WEEKDAYS, clamp } from "./util.js";
+import { esc, plural, minutesLabel, hoursLabel, pct, dayKey, addDays, weekOf, shortDate, longDate, daysBetween, untilLabel, weekday, WEEKDAYS, clamp } from "./util.js";
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 const topicOf = id => app.blueprint.topics.find(t => t.id === id);
@@ -95,30 +95,83 @@ const dayLabel = d => `${WEEKDAYS[weekday(d)]}, ${shortDate(d)}, ${d.slice(0, 4)
 const sittingOf = d => sittings().find(st => st.mcq.includes(d));
 const officialFuture = () => new Set(sittings().flatMap(st => st.mcq.filter(d => d > dayKey())));
 
+// Consecutive days are shown as one range ("Feb 16-20"); the exact day is chosen next.
+function rangesOf(days) {
+  const out = [];
+  for (const d of days) {
+    const last = out.at(-1);
+    if (last && addDays(last.at(-1), 1) === d) last.push(d); else out.push([d]);
+  }
+  return out;
+}
+const rangeLabel = r => {
+  const a = r[0], b = r.at(-1);
+  if (r.length === 1) return `${dayLabel(a).replace(/, \d{4}$/, "")}`;
+  const sameMonth = a.slice(0, 7) === b.slice(0, 7);
+  return `${shortDate(a)}-${sameMonth ? Number(b.slice(8)) : shortDate(b)} (${WEEKDAYS[weekday(a)]}-${WEEKDAYS[weekday(b)]}, ${r.length} days)`;
+};
+
 function examOptions(selected) {
   const now = dayKey();
-  let html = `<option value="">Choose your exam day…</option>`;
+  let html = `<option value="">Choose when your exam is…</option>`;
   for (const st of sittings()) {
-    const days = st.mcq.filter(d => d > now);
-    if (!days.length) continue;
-    html += `<optgroup label="${esc(`${st.name} · ${st.deadline < now ? "applications closed" : "apply by"} ${shortDate(st.deadline)}, ${st.deadline.slice(0, 4)}`)}">${days.map(d => `<option value="${d}"${d === selected ? " selected" : ""}>${dayLabel(d)}</option>`).join("")}</optgroup>`;
+    const ranges = rangesOf(st.mcq.filter(d => d > now));
+    if (!ranges.length) continue;
+    html += `<optgroup label="${esc(`${st.name} · ${st.deadline < now ? "applications closed" : "apply by"} ${shortDate(st.deadline)}, ${st.deadline.slice(0, 4)}`)}">${ranges.map(r => `<option value="${r[0]}" data-days="${r.join(",")}"${r.includes(selected) ? " selected" : ""}>${esc(rangeLabel(r))}</option>`).join("")}</optgroup>`;
   }
-  if (selected && !officialFuture().has(selected)) html += `<option value="${esc(selected)}" selected>${dayLabel(selected)} (${selected <= now ? "date has passed" : "not one of PEBC's published days"})</option>`;
+  if (selected && !officialFuture().has(selected)) html += `<option value="${esc(selected)}" data-days="${esc(selected)}" selected>${dayLabel(selected)} (${selected <= now ? "date has passed" : "not one of PEBC's published days"})</option>`;
   return html;
 }
 
-function examNote(value) {
+function examNote(value, picking = false) {
   const ex = app.blueprint.exam || {};
-  if (!value) return `PEBC's published Part I (MCQ) days, checked ${ex.datesChecked ? longDate(ex.datesChecked) : "recently"}. Choose the day you booked in your PEBC account.`;
+  if (picking) return "Which day did you book? Choose it below.";
+  if (!value) return `PEBC's published Part I (MCQ) days, checked ${ex.datesChecked ? longDate(ex.datesChecked) : "recently"}. Choose the window, then the day you booked in your PEBC account.`;
   const st = sittingOf(value);
   if (!st) return "That isn't one of PEBC's published days. Choose one from the list, or keep it if PEBC gave you a different day.";
   const closed = st.deadline < dayKey();
   return `${st.name}: ${closed ? `applications closed ${longDate(st.deadline)}. If you are already registered, this is the right list.` : `apply by ${longDate(st.deadline)}.`}`;
 }
 
+// Once the day is saved it is shown as text, and the choice only appears after "Change", so it
+// can't be altered by accident. A saved date PEBC doesn't list is shown unlocked, so it can be fixed.
+function examField(value, lock) {
+  const locked = lock && officialFuture().has(value);
+  return `${locked ? `<div class="exam-locked" id="exam-locked"><div><b>${esc(dayLabel(value))}</b><span class="muted small"> · ${esc(untilLabel(dayKey(), value))} to go</span></div>
+      <button type="button" class="btn small ghost" id="change-exam">Change</button></div>` : ""}
+    <div id="exam-edit"${locked ? " hidden" : ""}>
+      <select id="exam-range" aria-label="Exam window">${examOptions(value)}</select>
+      <div class="chips" id="exam-days" aria-label="Exam day"></div>
+      <input type="hidden" id="exam" value="${esc(value)}">
+    </div>
+    <p class="muted small" id="exam-note">${esc(examNote(value))}</p>`;
+}
+
 function bindExamPicker(root) {
-  const select = root.querySelector("#exam"), note = root.querySelector("#exam-note");
-  select.onchange = () => { note.textContent = examNote(select.value); };
+  const range = root.querySelector("#exam-range"), hidden = root.querySelector("#exam"), chips = root.querySelector("#exam-days"), note = root.querySelector("#exam-note");
+  const showDays = () => {
+    const days = (range.selectedOptions[0]?.dataset.days || "").split(",").filter(Boolean);
+    chips.innerHTML = days.length > 1 ? days.map(d => `<button type="button" class="chip${d === hidden.value ? " on" : ""}" data-day="${d}">${WEEKDAYS[weekday(d)]} ${Number(d.slice(8))}</button>`).join("") : "";
+    chips.querySelectorAll("[data-day]").forEach(b => b.onclick = () => {
+      hidden.value = b.dataset.day;
+      chips.querySelectorAll("[data-day]").forEach(x => x.classList.toggle("on", x === b));
+      note.textContent = examNote(hidden.value);
+    });
+  };
+  range.onchange = () => {
+    const days = (range.selectedOptions[0]?.dataset.days || "").split(",").filter(Boolean);
+    hidden.value = days.length === 1 ? days[0] : "";
+    showDays();
+    note.textContent = examNote(hidden.value, days.length > 1);
+  };
+  showDays();
+  const change = root.querySelector("#change-exam");
+  if (change) change.onclick = () => {
+    root.querySelector("#exam-locked").hidden = true;
+    root.querySelector("#exam-edit").hidden = false;
+    note.textContent = "Changing the exam day rebuilds the whole plan. Choose the window and the day, then Save.";
+    range.focus();
+  };
 }
 
 // ---------- today ----------
@@ -140,7 +193,8 @@ function today(root) {
   root.innerHTML = `
     <header>
       <h1>${greeting()}, ${esc(L.name)}</h1>
-      <p class="muted">${days > 0 ? `<b class="count">${plural(days, "day")}</b> to your exam · ${esc(shortDate(plan.set.examDate))}` : ""}</p>
+      ${days > 0 ? `<p class="countdown" id="countdown"><b class="count">${esc(untilLabel(dayKey(), plan.set.examDate))}</b> to your exam</p>
+      <p class="muted small">${plural(days, "day")} · ${esc(dayLabel(plan.set.examDate))}</p>` : ""}
       <a class="status-pill ${fit.cls}" href="#/plan">${esc(fit.text)} →</a>
     </header>
     ${message ? `<section class="card note" id="note"><p class="note-text">${esc(message)}</p>${signoff ? `<p class="note-sign">${esc(signoff)}</p>` : ""}</section>` : ""}
@@ -774,8 +828,7 @@ function setup(root) {
     <section class="card note"><p class="note-text">${esc(welcome)}</p>${signoff ? `<p class="note-sign">${esc(signoff)}</p>` : ""}</section>
     <section class="card">
       <h2>1. When is your exam?</h2>
-      <select id="exam">${examOptions(examValue)}</select>
-      <p class="muted small" id="exam-note">${esc(examNote(examValue))}</p>
+      ${examField(examValue, false)}
     </section>
     <section class="card">
       <h2>2. How much time can you study?</h2>
@@ -827,8 +880,8 @@ function settings(root) {
     <header><h1>Settings</h1></header>
     <section class="card">
       <h2>Exam and time</h2>
-      <label class="field">Exam day <select id="exam">${examOptions(s.examDate || "")}</select></label>
-      <p class="muted small" id="exam-note">${esc(examNote(s.examDate || ""))}</p>
+      <p class="small">Exam day</p>
+      ${examField(s.examDate || "", true)}
       <label class="field">Hours in a usual week <input type="number" id="weekly" min="1" max="80" step="0.5" value="${set.weekly / 60}"></label>
       <p class="small">Study days</p>
       <div class="chips" id="days">${WEEKDAYS.map((d, i) => `<button class="chip${set.days.includes(i) ? " on" : ""}" data-d="${i}">${d}</button>`).join("")}</div>
@@ -862,6 +915,7 @@ function settings(root) {
     const list = root.querySelector("#resources").value.split(",").map(x => x.trim()).filter(Boolean).slice(0, 12);
     if (!days.length) return toast("Choose at least one study day.");
     const opts = { celebrate: false };
+    if (!exam && root.querySelector("#exam-range").value) return toast("Choose the exact day you booked.");
     if (exam && exam !== (s.examDate || "")) await record("set", { key: "examDate", val: exam }, opts);
     if (weekly > 0 && weekly !== set.weekly) await record("set", { key: "weeklyMinutes", val: weekly }, opts);
     if (days.join() !== set.days.join()) await record("set", { key: "studyDays", val: days }, opts);

@@ -239,3 +239,7 @@ nav#nav a.log-tab span { display: grid; place-items: center; width: 2rem; height
 .part.depth-2 { margin-left: 1rem; }
 .part .seg.mini button { padding: .35rem .55rem; }
 .day-line .muted { white-space: nowrap; }
+
+.exam-locked { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; padding: .6rem .8rem; border: 1.5px solid var(--rule); border-radius: 8px; }
+.countdown { margin: .1rem 0 0; font-size: 1.15rem; }
+.countdown .count { font-size: 1.6rem; color: var(--accent); }
