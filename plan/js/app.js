@@ -187,6 +187,18 @@ async function boot() {
   });
   window.addEventListener("online", () => syncNow());
   setInterval(() => { if (app.state?.pending && app.sync.state !== "busy") syncNow({ pullFirst: false }); }, 120000);
+  // "#as=<id>" opens a hidden test account (it isn't in the learner list).
+  const as = /[#&]as=([\w-]+)/.exec(location.hash)?.[1];
+  if (as && remote.config()) {
+    try {
+      const profile = await data.loadProfile(as);
+      if (profile && profile.id === as) {
+        history.replaceState(null, "", location.pathname + "#/today");
+        await chooseLearner(profile);
+        return;
+      }
+    } catch (error) { console.error(error); }
+  }
   try {
     const saved = JSON.parse(localStorage.getItem("pebcplan-user") || "null");
     if (saved && remote.config()) {

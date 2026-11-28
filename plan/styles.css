@@ -243,3 +243,5 @@ nav#nav a.log-tab span { display: grid; place-items: center; width: 2rem; height
 .exam-locked { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; padding: .6rem .8rem; border: 1.5px solid var(--rule); border-radius: 8px; }
 .countdown { margin: .1rem 0 0; font-size: 1.15rem; }
 .countdown .count { font-size: 1.6rem; color: var(--accent); }
+
+.test-banner { display: inline-block; margin: 0 0 .4rem; padding: .15rem .6rem; border-radius: 999px; font-size: .78rem; font-weight: 600; background: var(--warn-soft); color: var(--warn); }

@@ -192,6 +192,7 @@ function today(root) {
   const signoff = note(L, "signoff");
   root.innerHTML = `
     <header>
+      ${L.hidden ? `<p class="test-banner" id="test-banner">Test account: nothing here touches the real plan.</p>` : ""}
       <h1>${greeting()}, ${esc(L.name)}</h1>
       ${days > 0 ? `<p class="countdown" id="countdown"><b class="count">${esc(untilLabel(dayKey(), plan.set.examDate))}</b> to your exam</p>
       <p class="muted small">${plural(days, "day")} · ${esc(dayLabel(plan.set.examDate))}</p>` : ""}

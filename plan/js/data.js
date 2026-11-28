@@ -28,7 +28,7 @@ export async function listLearners() {
     const learners = [];
     for (const d of dirs) {
       const profile = await remote.getJson(`${d.path}/profile.json`).catch(() => null);
-      if (profile) learners.push(profile);
+      if (profile && !profile.hidden) learners.push(profile);   // hidden = a test account, opened by link only
     }
     const result = { learners };
     await kv.set("learners", result);
