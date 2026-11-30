@@ -258,3 +258,13 @@ nav#nav a.log-tab span { display: grid; place-items: center; width: 2rem; height
 .notice { margin: .5rem 0; padding: .6rem .8rem; border-radius: 8px; background: var(--warn-soft); color: var(--warn); font-size: .9rem; }
 .field textarea { width: 100%; font: inherit; padding: .55rem .7rem; border: 1.5px solid var(--rule); border-radius: 8px; background: var(--surface); color: var(--ink); resize: vertical; }
 .btn.danger { background: var(--low); color: #fff; border-color: var(--low); }
+
+/* Open time on a day and the "where does the time come from" list */
+.act-open { background: transparent; color: var(--muted); border: 1px dashed var(--rule); }
+.block.open { border: 1px dashed var(--rule); border-radius: .6rem; padding: .5rem .6rem; margin-top: .4rem; }
+.takes { list-style: none; padding: 0; margin: .3rem 0 .8rem; display: grid; gap: .1rem; }
+.take { display: flex; justify-content: space-between; gap: .6rem; align-items: center; padding: .4rem 0; border-top: 1px solid var(--rule); }
+.take:first-child { border-top: 0; }
+.take .inline { flex-wrap: nowrap; align-items: center; }
+.take input[type=number] { width: 4.5rem; }
+#dest { width: 100%; }

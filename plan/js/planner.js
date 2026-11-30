@@ -264,7 +264,9 @@ export function buildPlan(blueprint, state, now = Date.now()) {
     }
     if (cap <= 0 && !fixedMin) { days.push({ day, cap: 0, blocks, final: inFinal }); continue; }
     const dayCap = Math.max(cap, fixedMin);
-    let left = Math.max(0, cap - fixedMin);
+    // Time she took out of the day and left open stays open; the plan doesn't refill it.
+    const open = Math.min(state.open[day] || 0, Math.max(0, cap - fixedMin));
+    let left = Math.max(0, cap - fixedMin - open);
     if (mockDays.has(day)) {
       add(null, "mock", MOCK_MIN, "Full timed mock, exam conditions");
       blocks.sort((a, b) => (b.act === "mock" ? 1 : 0) - (a.act === "mock" ? 1 : 0));
@@ -342,7 +344,7 @@ export function buildPlan(blueprint, state, now = Date.now()) {
       }
     }
     blocks.sort((a, b) => (b.fixed ? 1 : 0) - (a.fixed ? 1 : 0));      // her choices first
-    days.push({ day, cap: dayCap, blocks, final: inFinal });
+    days.push({ day, cap: dayCap, blocks, final: inFinal, open });
   }
 
   // ---------- weeks ----------

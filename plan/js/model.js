@@ -13,6 +13,7 @@ import { emptyItems, foldItem } from "./edits.js";
 //          topic may be a subtopic ID (T01.2), in which case only cov and conf apply to that part.
 //  put     {day, topic, node?, act, min}  she chose to study this on that day (min 0 takes it back off)
 //  skip    {day, topic, off?}             keep this topic off that day (postponed); off:true undoes it
+//  free    {day, min}                     minutes of that day she took out and left open (min < 0 uses some of it up)
 //  reset   {day}                          forget her changes to that day and go back to the suggested plan
 //  item    {op: add|edit|del, item, ...}  her own changes to the topic list (see edits.js)
 //          log fields: srcs = every tool used (src is the old single-tool field), diff = how hard it felt, 1 easy - 4 very hard
@@ -50,7 +51,7 @@ export function fold(events) {
   const list = events.slice().sort(order);
   const undone = new Set(list.filter(e => e.k === "undo").map(e => e.ref));
   const state = {
-    settings: {}, weeks: {}, topics: {}, nodes: {}, pins: {}, skips: {}, doneBy: {}, items: emptyItems(), logs: [], mocks: [], byDay: {}, migrated: new Set(),
+    settings: {}, weeks: {}, topics: {}, nodes: {}, pins: {}, skips: {}, open: {}, doneBy: {}, items: emptyItems(), logs: [], mocks: [], byDay: {}, migrated: new Set(),
     pending: 0, totalMin: 0, questions: 0, correct: 0, firstDay: null, lastDay: null,
   };
   const topic = id => (state.topics[id] ||= emptyTopic());
@@ -139,7 +140,12 @@ export function fold(events) {
         if (ev.off) set.delete(ev.topic); else set.add(ev.topic);
         break;
       }
-      case "reset": delete state.pins[ev.day]; delete state.skips[ev.day]; break;
+      case "free": {
+        if (!ev.day) break;
+        state.open[ev.day] = Math.max(0, (state.open[ev.day] || 0) + (Number(ev.min) || 0));
+        break;
+      }
+      case "reset": delete state.pins[ev.day]; delete state.skips[ev.day]; delete state.open[ev.day]; break;
       case "item": foldItem(state.items, ev); break;
       case "set": state.settings[ev.key] = ev.val; break;
       case "week": state.weeks[ev.w] = ev.min === null ? undefined : Number(ev.min); break;

@@ -2,7 +2,7 @@
 import { app, record, go, render, toast, syncNow, chooseLearner, timer } from "./app.js";
 import * as remote from "./remote.js";
 import * as data from "./data.js";
-import { ACTS, CONF, DIFF, LEARNED } from "./model.js";
+import { ACTS, CONF, DIFF, LEARNED, pinKey } from "./model.js";
 import { newId, cleanHours } from "./edits.js";
 import { STATUS } from "./planner.js";
 import * as tree from "./tree.js";
@@ -35,7 +35,7 @@ function fitLine(plan) {
   return { cls: "warn", text: `${plan.fit === "tight" ? "Nearly on track" : "Lighter pass"}: ${pct(plan.depth)} of the full plan` };
 }
 
-function blockList(blocks, { actions = false, edit = false } = {}) {
+function blockList(blocks, { actions = false, edit = false, open = 0, day = "" } = {}) {
   return `<ul class="blocks">${blocks.map(b => {
     const key = `${b.topic || ""}|${b.node || ""}|${b.act}${b.fixed ? "|fixed" : ""}`;
     const sub = [b.node ? topicTitle(b.topic) : "", b.why].filter(Boolean).join(" · ");
@@ -45,8 +45,8 @@ function blockList(blocks, { actions = false, edit = false } = {}) {
       <span class="block-main"><span class="block-title">${esc(blockTitle(b))}</span>${sub ? `<span class="block-why">${esc(sub)}</span>` : ""}</span>
       <span class="block-min">${minutesLabel(b.min)}</span>
       ${actions ? `<span class="block-actions"><button class="btn small ghost" data-timer="${esc(b.topic || "")}|${b.act}|${esc(b.node || "")}">Start</button><a class="btn small ghost" href="#/log/${esc(b.topic || "-")}/${b.act === "mockreview" ? "review" : b.act}/${Math.round(b.min)}/${esc(b.node || "")}">Log</a></span>` : ""}
-      ${edit && b.topic ? `<span class="block-actions"><button class="btn small ghost" data-swap="${esc(key)}">Swap for another</button><button class="btn small ghost" data-postpone="${esc(key)}">Postpone</button></span>` : ""}
-    </li>`; }).join("")}</ul>`;
+      ${edit && b.topic ? `<span class="block-actions"><button class="btn small ghost" data-swap="${esc(key)}">Swap for another</button><button class="btn small ghost" data-postpone="${esc(key)}">Postpone</button><button class="btn small ghost" data-delete="${esc(key)}">Delete</button></span>` : ""}
+    </li>`; }).join("")}${open ? `<li class="block open"><span class="act act-open">Open</span><span class="block-main"><span class="block-title">Unfilled time</span><span class="block-why">Nothing is planned for this time yet</span></span><span class="block-min">${minutesLabel(open)}</span>${edit ? `<span class="block-actions"><a class="btn small" href="#/pick/${esc(day)}">Fill it</a></span>` : ""}</li>` : ""}</ul>`;
 }
 
 function bindTimers(root) {
@@ -717,58 +717,124 @@ function log(root, topicArg, actArg, minArg, nodeArg) {
 const keyParts = key => { const [topic, node, act, fixed] = key.split("|"); return { topic: topic || null, node: node || "", act, fixed: fixed === "fixed" }; };
 const itemOf = id => { const it = tree.index(app.blueprint).get(id); return { topic: it.topic, node: it.depth ? id : "" }; };
 const validDay = d => /^\d{4}-\d\d-\d\d$/.test(d || "") && d >= dayKey() && app.plan.set.examDate && d < app.plan.set.examDate;
+const planDayOf = day => app.plan.days.find(x => x.day === day) || { day, blocks: [], cap: 0, open: 0 };
+const sameSlot = (b, k) => b.topic === k.topic && (b.node || "") === (k.node || "") && b.act === k.act;
+// Time on a day that nothing is planned for: time she took out, or hours the plan has no work for.
+const openOn = d => { const total = d.blocks.reduce((sum, b) => sum + b.min, 0); const m = Math.max(d.open || 0, Math.round(d.cap - total)); return m >= 5 ? m : 0; };
+const adjustOpen = (day, min) => min ? record("free", { day, min: Math.round(min) }, NOEV) : null;
+
+// Every helper looks the day up fresh: each event rebuilds the plan.
+async function removeAuto(day, b) {
+  // Skipping a topic drops all of its planned blocks that day, so the ones we keep are chosen again.
+  const keep = planDayOf(day).blocks.filter(x => !x.fixed && x.topic === b.topic && !sameSlot(x, b)).map(x => ({ ...x }));
+  await record("skip", { day, topic: b.topic }, NOEV);
+  for (const x of keep) await record("put", { day, topic: x.topic, node: x.node || "", act: x.act, min: x.min }, NOEV);
+}
+
+// Takes `min` minutes of a block off a day (all of it when min >= its length). The topic's work
+// is still needed, so the plan fits it in again later unless it is moved somewhere on purpose.
+async function takeFrom(day, k, min) {
+  const b = planDayOf(day).blocks.find(x => sameSlot(x, k));
+  if (!b) return;
+  if (b.fixed) {
+    const pin = app.state.pins[day]?.[pinKey(b.topic, b.node, b.act)];
+    const rest = Math.round((pin ? pin.min : b.min) - Math.min(min, b.min));
+    await record("put", { day, topic: b.topic, node: b.node || "", act: b.act, min: Math.max(0, rest) }, NOEV);
+  } else {
+    await removeAuto(day, b);
+    const rest = Math.round(b.min - min);
+    if (rest > 0) await record("put", { day, topic: b.topic, node: b.node || "", act: b.act, min: rest }, NOEV);
+  }
+}
+
+// Adds time for a topic to a day on top of what is already there, using up the day's open time first.
+async function addToDay(day, item, act, min) {
+  let cur = app.state.pins[day]?.[pinKey(item.topic, item.node, act)]?.min || 0;
+  const auto = planDayOf(day).blocks.find(x => !x.fixed && sameSlot(x, { ...item, act }));
+  if (auto) { cur += auto.min; await removeAuto(day, auto); }
+  const used = Math.min(planDayOf(day).open || 0, min);
+  await record("put", { day, topic: item.topic, node: item.node || "", act, min: Math.round(cur + min) }, NOEV);
+  await adjustOpen(day, -used);
+}
 
 async function postpone(day, b) {
   if (b.fixed) await record("put", { day, topic: b.topic, node: b.node, act: b.act, min: 0 }, NOEV);
-  else await record("skip", { day, topic: b.topic }, NOEV);
+  else await removeAuto(day, b);
 }
 
-// Puts `item` on `day`. When it replaces a block, that block moves into the item's next planned
-// slot (and the item leaves that slot); with no such slot the replaced block is postponed and the plan
-// fits it in later. Returns the day the replaced block moved to, if any.
-async function place(day, item, act, min, replaced = null) {
-  let movedTo = null;
-  if (replaced) {
-    // Find the slot first: every event rebuilds the plan, which would move it.
-    const later = app.plan.days.filter(d => d.day > day);
-    const exact = x => x.topic === item.topic && (x.node || "") === item.node;
-    const slot = later.find(d => d.blocks.some(exact)) || later.find(d => d.blocks.some(x => x.topic === item.topic));
-    const hit = slot ? slot.blocks.filter(x => (slot.blocks.some(exact) ? exact(x) : x.topic === item.topic)).map(x => ({ ...x })) : [];
-    await postpone(day, replaced);
-    if (slot) {
-      for (const x of hit) {
-        if (x.fixed) await record("put", { day: slot.day, topic: x.topic, node: x.node || "", act: x.act, min: 0 }, NOEV);
-        else await record("skip", { day: slot.day, topic: x.topic }, NOEV);
-      }
-      await record("put", { day: slot.day, topic: replaced.topic, node: replaced.node, act: replaced.act, min: replaced.min }, NOEV);
-      movedTo = slot.day;
+// Removes a block and leaves its time open on the day.
+async function deleteBlock(day, b) {
+  await takeFrom(day, b, b.min);
+  await adjustOpen(day, b.min);
+}
+
+// Where this item's time could swap into: the item's next planned slot after `day`.
+function swapSlot(day, item) {
+  const later = app.plan.days.filter(d => d.day > day);
+  const exact = x => x.topic === item.topic && (x.node || "") === item.node;
+  const slot = later.find(d => d.blocks.some(exact)) || later.find(d => d.blocks.some(x => x.topic === item.topic));
+  if (!slot) return null;
+  return { day: slot.day, hit: slot.blocks.filter(x => (slot.blocks.some(exact) ? exact(x) : x.topic === item.topic)).map(x => ({ ...x })) };
+}
+
+// Puts `item` on `day` for `min` minutes. The time comes from the day's open time first, then from the
+// blocks in `take` ([{key, min}], whole or part). With one whole block taken for a topic that is planned
+// later, the two trade places. Otherwise the taken time goes to `dest` (a day), or back to the plan's
+// pool with dest === "later". Returns where the time went: { swappedTo, movedTo }.
+async function place(day, item, act, min, take = [], dest = "later") {
+  const d0 = planDayOf(day);
+  const taken = take.filter(t => t.min > 0).map(t => ({ ...t, block: { ...d0.blocks.find(x => sameSlot(x, t.key)) } })).filter(t => t.block.topic);
+  const openUsed = Math.min(d0.open || 0, min);
+  const whole = taken.length === 1 && taken[0].min >= taken[0].block.min - 1;
+  const slot = whole ? swapSlot(day, item) : null;      // find it first: every event rebuilds the plan
+  const out = { swappedTo: null, movedTo: null };
+  for (const t of taken) await takeFrom(day, t.key, t.min);
+  if (slot) {
+    for (const x of slot.hit) {
+      if (x.fixed) await record("put", { day: slot.day, topic: x.topic, node: x.node || "", act: x.act, min: 0 }, NOEV);
+      else await removeAuto(slot.day, x);
     }
+    const r = taken[0].block;
+    await addToDay(slot.day, { topic: r.topic, node: r.node || "" }, r.act, r.min);
+    out.swappedTo = slot.day;
+  } else if (dest !== "later" && taken.length) {
+    for (const t of taken) await addToDay(dest, { topic: t.block.topic, node: t.block.node || "" }, t.block.act, t.min);
+    out.movedTo = dest;
   }
-  await record("put", { day, topic: item.topic, node: item.node, act, min }, NOEV);
-  return movedTo;
+  const cur = app.state.pins[day]?.[pinKey(item.topic, item.node, act)]?.min || 0;
+  await record("put", { day, topic: item.topic, node: item.node, act, min: Math.round(cur + min) }, NOEV);
+  await adjustOpen(day, -openUsed);
+  return out;
 }
 
 function dayScreen(root, dayArg) {
   const day = dayArg === "today" ? dayKey() : dayArg;
   if (!validDay(day)) return go("plan");
-  const p = app.plan, d = p.days.find(x => x.day === day) || { day, blocks: [], cap: 0 };
-  const changed = !!(app.state.pins[day] && Object.keys(app.state.pins[day]).length) || !!app.state.skips[day]?.size;
+  const p = app.plan, d = planDayOf(day);
+  const changed = !!(app.state.pins[day] && Object.keys(app.state.pins[day]).length) || !!app.state.skips[day]?.size || !!app.state.open[day];
   const logged = day === dayKey() ? app.state.byDay[day] || 0 : 0;
   const total = d.blocks.reduce((sum, b) => sum + b.min, 0);
+  const open = openOn(d);
   const left = daysBetween(dayKey(), p.set.examDate) - daysBetween(dayKey(), day);
   root.innerHTML = `
     <header><a class="back" href="#/plan">← Plan</a><h1>${esc(longDate(day))}</h1>
-      <p class="muted">${day === dayKey() ? "Today · " : ""}${plural(left, "day")} before the exam${total ? ` · about ${minutesLabel(total)} planned` : ""}${logged ? ` · ${minutesLabel(logged)} already logged` : ""}</p></header>
+      <p class="muted">${day === dayKey() ? "Today · " : ""}${plural(left, "day")} before the exam${total ? ` · about ${minutesLabel(total)} planned` : ""}${open ? ` · ${minutesLabel(open)} open` : ""}${logged ? ` · ${minutesLabel(logged)} already logged` : ""}</p></header>
     <section class="card" id="day-card">
-      ${d.blocks.length ? blockList(d.blocks, { edit: true }) : `<p class="muted">${logged ? "Everything planned for today is done." : d.cap ? "Nothing planned." : "A rest day. You can still add something."}</p>`}
+      ${d.blocks.length || open ? blockList(d.blocks, { edit: true, open, day }) : `<p class="muted">${logged ? "Everything planned for today is done." : d.cap ? "Nothing planned." : "A rest day. You can still add something."}</p>`}
       <div class="actions"><a class="btn" href="#/pick/${day}">Add a topic</a>${changed ? `<button class="btn ghost" id="reset-day">Back to the suggested plan</button>` : ""}</div>
-      <p class="muted small">Postpone moves a topic off this day and the plan fits it in later. Swap lets you choose something else for the slot: the topic you pick comes in, and the one you took out takes its place on the day the new one was planned.</p>
+      <p class="muted small">Delete takes a topic off this day and leaves its time open for you to fill. Postpone takes it off and lets the plan fill the time with something else. Swap lets you choose something else for the slot. Either way, the topic's hours stay in your plan and come back on a later day.</p>
     </section>`;
-  const find = key => { const k = keyParts(key); return d.blocks.find(b => b.topic === k.topic && (b.node || "") === k.node && b.act === k.act && !!b.fixed === k.fixed); };
+  const find = key => { const k = keyParts(key); return d.blocks.find(b => sameSlot(b, k) && !!b.fixed === k.fixed); };
   root.querySelectorAll("[data-postpone]").forEach(b => b.onclick = async () => {
     const block = find(b.dataset.postpone);
     await postpone(day, block);
     toast(`${blockTitle(block)} is postponed. The plan will fit it in later.`);
+    render.keepScroll = true; render();
+  });
+  root.querySelectorAll("[data-delete]").forEach(b => b.onclick = async () => {
+    const block = find(b.dataset.delete);
+    await deleteBlock(day, block);
+    toast(`${blockTitle(block)} is off this day. ${minutesLabel(block.min)} is open to fill.`);
     render.keepScroll = true; render();
   });
   root.querySelectorAll("[data-swap]").forEach(b => b.onclick = () => {
@@ -782,13 +848,19 @@ function dayScreen(root, dayArg) {
 function pickScreen(root, dayArg, topicArg, nodeArg, actArg, fixedArg) {
   const day = dayArg === "today" ? dayKey() : dayArg;
   if (!validDay(day)) return go("plan");
-  const d = app.plan.days.find(x => x.day === day) || { blocks: [] };
+  const d = planDayOf(day);
   const replaced = topicArg ? d.blocks.find(b => b.topic === topicArg && (b.node || "") === (nodeArg === "-" ? "" : nodeArg || "") && b.act === actArg && !!b.fixed === (fixedArg === "fixed")) : null;
-  const s = { item: "", act: "learn", min: replaced ? Math.round(replaced.min) : 45, touched: false };
+  const open = openOn(d);
+  const blocks = d.blocks.filter(b => b.topic);
+  const keyOf = b => `${b.topic}|${b.node || ""}|${b.act}`;
+  const s = { item: "", act: "learn", min: replaced ? Math.round(replaced.min) : 45, touched: false, take: replaced ? { [keyOf(replaced)]: Math.round(replaced.min) } : {}, dest: "" };
+  const later = app.plan.days.filter(x => x.day > day);
+  const destOptions = [...later.filter(x => openOn(x) > 0).map(x => ({ day: x.day, label: `${dayName(x.day)} · ${minutesLabel(openOn(x))} open` })),
+    ...later.filter(x => openOn(x) <= 0 && x.cap > 0).slice(0, 7).map(x => ({ day: x.day, label: dayName(x.day) }))];
   root.innerHTML = `
     <header><a class="back" href="#/day/${day}">← ${esc(dayName(day))}</a><h1>${replaced ? "Swap for another topic" : "Add a topic"}</h1>
       <p class="muted">${esc(longDate(day))}</p></header>
-    ${replaced ? `<section class="card soft"><p>Replacing <b>${esc(blockTitle(replaced))}</b> (${minutesLabel(replaced.min)}). If the topic you pick is planned on a later day, that is where <b>${esc(blockTitle(replaced))}</b> goes instead.</p></section>` : ""}
+    <section class="card soft" id="day-room"></section>
     <section class="card"><h2>Choose from the checklist</h2>
       <p class="muted small">Tap a topic or one of its parts. The flag and percentage show how much you've covered; "planned" shows its next slot.</p>
       <div id="checklist">${checklist({ pick: true, after: day })}</div></section>
@@ -796,15 +868,44 @@ function pickScreen(root, dayArg, topicArg, nodeArg, actArg, fixedArg) {
       <h3 class="section-title">What will you do?</h3>
       <div class="seg" id="act">${["learn", "practice", "review"].map(a => `<button data-act="${a}">${ACTS[a].verb}</button>`).join("")}</div>
       <h3 class="section-title">How long?</h3>
-      <div class="chips" id="mins">${[15, 30, 45, 60, 90, 120].map(m => `<button class="chip" data-min="${m}">${minutesLabel(m)}</button>`).join("")}</div>
+      <div class="chips" id="mins">${[15, 30, 45, 60, 90, 120, 180, 240].map(m => `<button class="chip" data-min="${m}">${minutesLabel(m)}</button>`).join("")}</div>
       <label class="field">Minutes <input type="number" id="min" min="5" max="480" value="${s.min}"></label>
+      <div id="room"></div>
+      ${blocks.length ? `<h3 class="section-title">Where does the time come from?</h3>
+        <p class="muted small" id="source-help"></p>
+        <ul class="takes">${blocks.map(b => `<li class="take"><span class="block-main"><span class="block-title">${esc(blockTitle(b))}</span><span class="block-why">${esc(ACT_LABEL[b.act])} · ${minutesLabel(b.min)} planned</span></span>
+          <span class="inline"><input type="number" min="0" max="${Math.round(b.min)}" step="5" inputmode="numeric" data-take="${esc(keyOf(b))}" value="${s.take[keyOf(b)] || 0}" aria-label="Minutes to take from ${esc(blockTitle(b))}"><button class="btn small ghost" data-all="${esc(keyOf(b))}">All</button></span></li>`).join("")}</ul>
+        <div id="dest-field" hidden><label class="field">The time you take out goes to
+          <select id="dest">${destOptions.map(o => `<option value="${o.day}">${esc(o.label)}</option>`).join("")}<option value="later">Let the plan fit it in later</option></select></label></div>` : ""}
       <button class="btn big" id="go" disabled>${replaced ? "Swap it in" : "Add to this day"}</button>
     </section>`;
   bindChecklist(root);
   const $ = sel => root.querySelector(sel);
+  const blockOf = k => blocks.find(b => keyOf(b) === k);
+  const takenTotal = () => Object.values(s.take).reduce((a, b) => a + b, 0);
+  // Open time is used first; the rest has to come from a planned block, or it goes beyond the day's plan.
+  const fix = () => {
+    let room = Math.max(0, s.min - Math.min(open, s.min));
+    for (const k of Object.keys(s.take)) { s.take[k] = clamp(Math.round(s.take[k]) || 0, 0, Math.min(Math.round(blockOf(k).min), room)); room -= s.take[k]; }
+  };
   const sync = () => {
+    fix();
     root.querySelectorAll("[data-act]").forEach(b => b.classList.toggle("on", b.dataset.act === s.act));
     root.querySelectorAll("[data-min]").forEach(b => b.classList.toggle("on", +b.dataset.min === s.min));
+    root.querySelectorAll("[data-take]").forEach(i => { if (document.activeElement !== i) i.value = s.take[i.dataset.take] || 0; });
+    const used = Math.min(open, s.min), taken = takenTotal(), over = Math.max(0, s.min - used - taken);
+    const planned = d.blocks.reduce((a, b) => a + b.min, 0);
+    $("#day-room").innerHTML = `<p><b>${open ? `${minutesLabel(open)} open` : "No open time"}</b> on this day · ${minutesLabel(planned)} planned of ${minutesLabel(Math.max(d.cap, planned))}.</p>${replaced ? `<p class="muted small">Replacing <b>${esc(blockTitle(replaced))}</b> (${minutesLabel(replaced.min)}).</p>` : ""}`;
+    $("#room").innerHTML = s.item ? `<p class="small" id="room-line">${[used ? `${minutesLabel(used)} comes from the open time.` : "", taken ? `${minutesLabel(taken)} comes from planned topics.` : "",
+      over ? `<b>${minutesLabel(over)}</b> is on top of the day's plan. Take it from a topic below to keep the day as long as planned.` : ""].filter(Boolean).join(" ") || "Choose how long above."}</p>` : "";
+    const help = $("#source-help");
+    const one = Object.entries(s.take).filter(([, m]) => m > 0);
+    const whole = one.length === 1 && one[0][1] >= Math.round(blockOf(one[0][0]).min) - 1;
+    const clear = s.item && whole ? swapSlot(day, itemOf(s.item)) : null;
+    if (help) help.textContent = clear ? `Clear swap: ${blockTitle(blockOf(one[0][0]))} moves to ${dayName(clear.day)}, where ${nodeTitle(s.item)} was planned.`
+      : taken ? "" : open >= s.min ? "The open time covers it. You can still take time from a topic, all or part of it." : "Take all or part of the time from a planned topic. Leave these at 0 to add it on top of the day.";
+    const df = $("#dest-field");
+    if (df) df.hidden = !taken || !!clear;
     $("#go").disabled = !s.item;
   };
   root.querySelectorAll("input[name=item]").forEach(r => r.onchange = () => {
@@ -817,15 +918,24 @@ function pickScreen(root, dayArg, topicArg, nodeArg, actArg, fixedArg) {
   root.querySelectorAll("[data-act]").forEach(b => b.onclick = () => { s.act = b.dataset.act; sync(); });
   root.querySelectorAll("[data-min]").forEach(b => b.onclick = () => { s.touched = true; s.min = +b.dataset.min; $("#min").value = s.min; sync(); });
   $("#min").oninput = e => { s.touched = true; s.min = Math.max(0, +e.target.value || 0); sync(); };
+  root.querySelectorAll("[data-take]").forEach(i => i.oninput = () => { s.take[i.dataset.take] = Math.max(0, +i.value || 0); sync(); });
+  root.querySelectorAll("[data-all]").forEach(b => b.onclick = () => { s.take[b.dataset.all] = Math.round(blockOf(b.dataset.all).min); sync(); });
   $("#go").onclick = async () => {
     if (!s.item) return;
     if (!(s.min >= 5)) return toast("Choose at least 5 minutes.");
     $("#go").disabled = true;
+    fix();
     const item = itemOf(s.item);
-    const moved = await place(day, item, s.act, s.min, replaced);
+    const take = Object.entries(s.take).filter(([, m]) => m > 0).map(([k, m]) => ({ key: keyParts(k), min: m }));
+    const destEl = $("#dest"), dest = destEl && !$("#dest-field").hidden ? destEl.value : "later";
+    const first = Object.keys(s.take).find(k => s.take[k] > 0);
+    const from = first ? blockTitle(blockOf(first)) : "";
+    const r = await place(day, item, s.act, s.min, take, dest);
     const name = nodeTitle(s.item);
-    toast(!replaced ? `${name} added to ${dayName(day)}.`
-      : moved ? `Swapped. ${blockTitle(replaced)} moves to ${dayName(moved)}.` : `Swapped. ${blockTitle(replaced)} is postponed and the plan will fit it in later.`);
+    toast(!take.length ? `${name} added to ${dayName(day)}.`
+      : r.swappedTo ? `Swapped. ${from} moves to ${dayName(r.swappedTo)}.`
+      : r.movedTo ? `${name} added. The time taken from ${from} goes to ${dayName(r.movedTo)}.`
+      : `${name} added. The time taken from ${from} stays in your plan and is fitted in later.`);
     go(`day/${day}`);
   };
   sync();
