@@ -226,9 +226,9 @@ nav#nav a.log-tab span { display: grid; place-items: center; width: 2rem; height
 .day-name { font-size: .92rem; }
 .day-min { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .day-line { grid-column: 1 / -1; font-size: .88rem; line-height: 1.4; display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap; }
-.dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: var(--muted); flex: 0 0 auto; }
-.dot.act-learn { background: var(--learn); } .dot.act-practice { background: var(--practice); } .dot.act-review { background: var(--review); }
-.dot.act-mock, .dot.act-mockreview { background: var(--mock); }
+.ldot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: var(--muted); flex: 0 0 auto; }
+.ldot.act-learn { background: var(--learn); } .ldot.act-practice { background: var(--practice); } .ldot.act-review { background: var(--review); }
+.ldot.act-mock, .ldot.act-mockreview { background: var(--mock); }
 .exam-row { font-size: .92rem; }
 .block.chosen .block-title::after { content: " ✎"; color: var(--accent); font-weight: 400; }
 

@@ -428,7 +428,7 @@ function plan(root) {
     return `<a class="day-row${d.day === p.todayKey ? " now" : ""}${d.mock ? " mock" : ""}" href="#/day/${d.day}">
       <span class="day-name"><b>${WEEKDAYS[weekday(d.day)]}</b> ${shortDate(d.day)}${d.day === p.todayKey ? " · today" : ""}</span>
       <span class="day-min">${total ? minutesLabel(total) : "rest"}</span>
-      ${d.blocks.map(b => `<span class="day-line"><i class="dot act-${b.act}"></i>${esc(blockTitle(b))}<span class="muted"> · ${minutesLabel(b.min)}</span>${b.fixed ? ` <span class="pill">your choice</span>` : ""}</span>`).join("")}
+      ${d.blocks.map(b => `<span class="day-line"><i class="ldot act-${b.act}"></i>${esc(blockTitle(b))}<span class="muted"> · ${minutesLabel(b.min)}</span>${b.fixed ? ` <span class="pill">your choice</span>` : ""}</span>`).join("")}
     </a>`;
   }).join("");
   root.innerHTML = `
