@@ -1,6 +1,7 @@
 // Folds the add-only event record into the learner's current state.
 // Events never change; everything on screen is computed from them.
 import { dayKey, weekOf } from "./util.js";
+import { emptyItems, foldItem } from "./edits.js";
 
 // Event kinds:
 //  log     {day, topic, act: learn|practice|review|mock, min, q?, ok?, cov?, conf?, src?, note?, pct?, name?}
@@ -13,6 +14,8 @@ import { dayKey, weekOf } from "./util.js";
 //  put     {day, topic, node?, act, min}  she chose to study this on that day (min 0 takes it back off)
 //  skip    {day, topic, off?}             keep this topic off that day (postponed); off:true undoes it
 //  reset   {day}                          forget her changes to that day and go back to the suggested plan
+//  item    {op: add|edit|del, item, ...}  her own changes to the topic list (see edits.js)
+//          log fields: srcs = every tool used (src is the old single-tool field), diff = how hard it felt, 1 easy - 4 very hard
 //  set     {key, val}                   setting; last write wins
 //  week    {w, min}                     available minutes for the week starting Monday w
 //  migrated {from}
@@ -23,6 +26,7 @@ export const ACTS = {
   mock: { name: "Mock exam", verb: "Mock exam", detail: "A timed practice exam" },
 };
 export const CONF = { 1: "Lost", 2: "Shaky", 3: "Okay", 4: "Solid" };
+export const DIFF = { 1: "Easy", 2: "Okay", 3: "Hard", 4: "Very hard" };
 export const LEARNED = 0.9;
 export const pinKey = (topic, node, act) => `${topic || ""}|${node || ""}|${act}`;
 
@@ -46,7 +50,7 @@ export function fold(events) {
   const list = events.slice().sort(order);
   const undone = new Set(list.filter(e => e.k === "undo").map(e => e.ref));
   const state = {
-    settings: {}, weeks: {}, topics: {}, nodes: {}, pins: {}, skips: {}, doneBy: {}, logs: [], mocks: [], byDay: {}, migrated: new Set(),
+    settings: {}, weeks: {}, topics: {}, nodes: {}, pins: {}, skips: {}, doneBy: {}, items: emptyItems(), logs: [], mocks: [], byDay: {}, migrated: new Set(),
     pending: 0, totalMin: 0, questions: 0, correct: 0, firstDay: null, lastDay: null,
   };
   const topic = id => (state.topics[id] ||= emptyTopic());
@@ -59,7 +63,8 @@ export function fold(events) {
         const min = Math.max(0, Number(ev.min) || 0);
         const day = ev.day || dayKey(Date.parse(ev.t));
         const entry = { id: ev.id, t: ev.t, day, topic: ev.topic || null, act: ev.act, min, q: Number(ev.q) || 0, ok: Number(ev.ok) || 0,
-          cov: ev.cov ?? null, conf: ev.conf ?? null, src: ev.src || "", note: ev.note || "", pct: ev.pct ?? null, name: ev.name || "", m: ev.m || "", node: ev.node || "" };
+          cov: ev.cov ?? null, conf: ev.conf ?? null, srcs: Array.isArray(ev.srcs) && ev.srcs.length ? ev.srcs.map(String) : ev.src ? [String(ev.src)] : [], diff: ev.diff ?? null, note: ev.note || "", pct: ev.pct ?? null, name: ev.name || "", m: ev.m || "", node: ev.node || "" };
+        entry.src = entry.srcs.join(", ");
         state.logs.push(entry);
         state.totalMin += min;
         if (min > 0) {
@@ -135,6 +140,7 @@ export function fold(events) {
         break;
       }
       case "reset": delete state.pins[ev.day]; delete state.skips[ev.day]; break;
+      case "item": foldItem(state.items, ev); break;
       case "set": state.settings[ev.key] = ev.val; break;
       case "week": state.weeks[ev.w] = ev.min === null ? undefined : Number(ev.min); break;
       case "migrated": state.migrated.add(ev.from); break;

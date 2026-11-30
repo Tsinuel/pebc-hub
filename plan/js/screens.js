@@ -2,11 +2,13 @@
 import { app, record, go, render, toast, syncNow, chooseLearner, timer } from "./app.js";
 import * as remote from "./remote.js";
 import * as data from "./data.js";
-import { ACTS, CONF, LEARNED } from "./model.js";
+import { ACTS, CONF, DIFF, LEARNED } from "./model.js";
+import { newId, cleanHours } from "./edits.js";
 import { STATUS } from "./planner.js";
 import * as tree from "./tree.js";
 import { FLAGS } from "./tree.js";
 import { note } from "./notes.js";
+import { randomId } from "./util.js";
 import { esc, plural, minutesLabel, hoursLabel, pct, dayKey, addDays, weekOf, shortDate, longDate, daysBetween, untilLabel, weekday, WEEKDAYS, clamp } from "./util.js";
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
@@ -19,7 +21,8 @@ const blockTitle = b => b.topic ? (b.node ? nodeTitle(b.node) : topicTitle(b.top
 const dayName = d => `${WEEKDAYS[weekday(d)]} ${shortDate(d)}`;
 const NOEV = { celebrate: false };
 const DEFAULT_RESOURCES = ["Textbook", "Gemini Notebook", "Pharmachieve", "CPS", "Course or video", "My notes", "Other"];
-const resources = () => app.plan.set.resources || DEFAULT_RESOURCES;
+// Whatever she has saved, Pharmachieve is always on the list.
+const resources = () => { const list = app.plan.set.resources || DEFAULT_RESOURCES; return list.some(r => /^pharmachieve$/i.test(r)) ? list : [...list, "Pharmachieve"]; };
 let ticker = null;
 
 function fitLine(plan) {
@@ -237,10 +240,13 @@ function today(root) {
   });
 }
 
-// ---------- master checklist: topics, subtopics, sub-subtopics ----------
-// pick = rows are selectable (radio); otherwise top-level rows open the topic page.
-// "planned" shows when each item is next scheduled (after `after`, or from today).
-function checklist({ pick = false, selected = "", after = null } = {}) {
+// ---------- topics checklist: topics, subtopics, sub-subtopics ----------
+// pick = rows are selectable (radio); edit = pencil buttons, add buttons and PEBC's own statements;
+// otherwise top-level rows open the topic page. "planned" shows when each item is next scheduled
+// (after `after`, or from today).
+const pebcNotice = () => `This comes straight from PEBC's blueprint (${app.blueprint.pebc?.version || "current version"}), so it can't be edited. Your own topics and parts can sit beside it.`;
+
+function checklist({ pick = false, edit = false, selected = "", after = null } = {}) {
   const bp = app.blueprint, ix = tree.index(bp), p = app.plan;
   const planned = {};
   for (const d of p.days || []) {
@@ -256,17 +262,27 @@ function checklist({ pick = false, selected = "", after = null } = {}) {
     const meta = [sm.hasParts ? `${sm.covered} of ${sm.parts} parts covered` : "", planned[id] ? `planned ${shortDate(planned[id])}` : "",
       top && view.acc !== null ? `${pct(view.acc)} on questions` : "", top && view.nextReview ? `review ${view.nextReview <= p.todayKey ? "due" : shortDate(view.nextReview)}` : "",
       top && view.skip ? "left out of the plan" : ""].filter(Boolean).join(" · ");
-    const label = `<span class="cl-title">${esc(it.title)}</span><span class="pill f-${sm.flag}">${FLAGS[sm.flag]}</span>
+    const mine = it.custom ? ` <span class="pill">yours</span>` : it.edited ? ` <span class="pill">edited</span>` : "";
+    const label = `<span class="cl-title">${esc(it.title)}${mine}</span><span class="pill f-${sm.flag}">${FLAGS[sm.flag]}</span>
       <span class="bar"><i style="width:${Math.round(sm.cov * 100)}%"></i></span><span class="cl-pct">${pct(sm.cov)}</span>${meta ? `<span class="cl-meta">${esc(meta)}</span>` : ""}`;
     const body = pick ? `<label class="cl-row"><input type="radio" name="item" value="${id}"${selected === id ? " checked" : ""}>${label}</label>`
       : top ? `<a class="cl-row" href="#/topic/${id}">${label}</a>` : `<div class="cl-row">${label}</div>`;
     const isOpen = open.has(id);
     return `<div class="cl-item depth-${it.depth}${top ? " cl-top" : ""}" data-id="${id}"><div class="cl-line">${it.children.length
-      ? `<button type="button" class="cl-toggle" data-toggle="${id}" aria-expanded="${isOpen}" aria-label="Parts of ${esc(it.title)}">${isOpen ? "▾" : "▸"}</button>` : `<span class="cl-toggle gap"></span>`}${body}</div>
+      ? `<button type="button" class="cl-toggle" data-toggle="${id}" aria-expanded="${isOpen}" aria-label="Parts of ${esc(it.title)}">${isOpen ? "▾" : "▸"}</button>` : `<span class="cl-toggle gap"></span>`}${body}${edit
+      ? `<button type="button" class="cl-edit" data-edit="${id}" aria-label="Edit ${esc(it.title)}">✎</button>` : ""}</div>
       ${it.children.length ? `<div class="cl-kids"${isOpen ? "" : " hidden"}>${it.children.map(c => item(c.id)).join("")}</div>` : ""}</div>`;
   };
-  return bp.competencies.map(c => `<div class="group"><h3>${esc(c.name)} <span class="muted small">· ${pct(c.mcq)} of the exam</span></h3>
-    ${bp.topics.filter(t => t.competency === c.id).map(t => item(t.id)).join("")}</div>`).join("");
+  return bp.competencies.map(c => {
+    const official = (bp.pebc?.domains || []).find(d => d.competency === c.id);
+    return `<div class="group"><h3>${esc(c.name)} <span class="muted small">· ${pct(c.mcq)} of the exam</span>${edit
+      ? ` <button type="button" class="lock" data-locked aria-label="Why can't I edit ${esc(c.name)}?">🔒</button>` : ""}</h3>
+    ${bp.topics.filter(t => t.competency === c.id).map(t => item(t.id)).join("")}
+    ${edit ? `<button type="button" class="link-btn" data-add-topic="${c.id}">+ Add a topic to ${esc(c.name)}</button>
+      ${official ? `<details class="pebc"><summary>PEBC's own statements for this competency <span class="pill">PEBC</span></summary>
+        <ul class="pebc-list">${official.statements.map(st => `<li><span class="pebc-code">${esc(st.code)}</span><span>${esc(st.text)}</span><button type="button" class="lock" data-locked aria-label="Why can't I edit ${esc(st.code)}?">🔒</button></li>`).join("")}</ul></details>` : ""}
+      <p class="notice pebc-notice" role="status" hidden></p>` : ""}</div>`;
+  }).join("");
 }
 
 function bindChecklist(root) {
@@ -276,6 +292,115 @@ function bindChecklist(root) {
     b.setAttribute("aria-expanded", String(!kids.hidden));
     b.textContent = kids.hidden ? "▸" : "▾";
   });
+  root.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => go(`edit/${b.dataset.edit}`));
+  root.querySelectorAll("[data-add-topic]").forEach(b => b.onclick = () => go(`add/comp:${b.dataset.addTopic}`));
+  root.querySelectorAll("[data-locked]").forEach(b => b.onclick = () => {
+    const note = b.closest(".group").querySelector(".pebc-notice");
+    note.textContent = pebcNotice();
+    note.hidden = false;
+    note.scrollIntoView({ block: "nearest" });
+  });
+}
+
+// ---------- the Topics tab ----------
+function topicsScreen(root) {
+  const hidden = app.blueprint.hidden || [];
+  root.innerHTML = `
+    <header><h1>Topics checklist</h1>
+      <p class="muted">Everything you're studying, by PEBC competency, with how much you've covered. Tap a topic to open it, or ✎ to edit it or add parts. Every change rebuilds your plan.</p></header>
+    <section class="card topics" id="checklist">${checklist({ edit: true })}</section>
+    ${hidden.length ? `<section class="card" id="hidden-items"><h2>Hidden by you</h2>
+      <ul class="parts">${hidden.map(h => `<li class="part"><span class="part-title">${esc(h.title)} <span class="muted small">· ${esc(topicTitle(h.topic))}</span></span><button class="btn small ghost" data-restore="${esc(h.id)}">Bring back</button></li>`).join("")}</ul></section>` : ""}`;
+  bindChecklist(root);
+  root.querySelectorAll("[data-restore]").forEach(b => b.onclick = async () => {
+    await record("item", { op: "edit", item: b.dataset.restore, hide: null }, NOEV);
+    toast("Brought back. Your plan has been rebuilt.");
+    render.keepScroll = true; render();
+  });
+}
+
+// ---------- edit one topic or part ----------
+function editScreen(root, id) {
+  const ix = tree.index(app.blueprint), it = ix.get(id);
+  if (!it) return go("topics");
+  const top = it.depth === 0, v = app.plan.views[it.topic], parts = it.children.length;
+  const ownHours = top && !it.custom && !parts;
+  const startHours = ownHours ? Math.round(v.planned / 60 * 2) / 2 : it.hours;
+  const hoursField = parts ? `<p class="small">Hours add up from its parts: <b>${hoursLabel(it.hours * 60)}</b>. Change a part's hours to change this.</p>`
+    : `<label class="field">${ownHours ? "Hours this topic needs, start to finish" : "Hours to study it"} <input type="number" id="hours" min="0.5" max="${ownHours ? 200 : 60}" step="0.5" value="${startHours}"></label>
+       <p class="muted small">${ownHours ? "Your own estimate; it replaces the automatic one." : "Changing hours changes how much time the plan gives it."}</p>`;
+  const origin = it.custom ? "Added by you." : "From the study plan. PEBC doesn't publish topics below its six competencies, so you can reshape this.";
+  root.innerHTML = `
+    <header><a class="back" href="#/topics">← Topics</a><h1>Edit ${top ? "topic" : "part"}</h1><p class="muted">${esc(origin)}</p></header>
+    <section class="card">
+      <label class="field">Title <input id="title" maxlength="80" value="${esc(it.title)}"></label>
+      <label class="field">What it covers <textarea id="scope" rows="3" maxlength="300">${esc(it.scope)}</textarea></label>
+      ${hoursField}
+      <div class="actions"><button class="btn" id="save">Save</button>${it.edited ? `<button class="btn ghost" id="undo">Undo my changes</button>` : ""}</div>
+    </section>
+    <section class="card">
+      <h2>Parts</h2>
+      <p class="muted small">${parts ? `${plural(parts, "part")} under this.` : "No parts yet."} Break it down further to track it in smaller steps. Its hours then add up from the parts.</p>
+      <a class="btn small" href="#/add/${esc(id)}">Add a part</a>
+    </section>
+    <section class="card">
+      <h2>${top && !it.custom ? "Leave it out" : "Remove"}</h2>
+      ${top && !it.custom ? `<p class="muted small">${v.skip ? "It is out of your plan right now." : "Its time goes to the other topics."}</p>
+        <button class="btn small ghost" id="skip">${v.skip ? "Put it back in the plan" : "Leave it out of my plan"}</button>`
+      : it.custom ? `<p class="muted small">Deletes what you added${parts ? ", with its parts" : ""}. Study you logged against it stays in your history.</p><button class="btn small danger" id="delete">Delete</button>`
+      : `<p class="muted small">Hides it from your plan and checklist. You can bring it back from the Topics tab.</p><button class="btn small ghost" id="hide">Hide it</button>`}
+    </section>`;
+  const $ = sel => root.querySelector(sel);
+  const done = message => { toast(message); go("topics"); };
+  $("#save").onclick = async () => {
+    const title = $("#title").value.trim().slice(0, 80), scope = $("#scope").value.trim().slice(0, 300);
+    if (!title) return toast("Give it a title.");
+    const fields = { op: "edit", item: id };
+    if (title !== it.title) fields.title = title;
+    if (scope !== it.scope) fields.scope = scope;
+    const h = $("#hours") ? cleanHours($("#hours").value, startHours) : null;
+    if (h !== null && h !== startHours) {
+      if (ownHours) await record("topic", { topic: id, hours: h }, NOEV); else fields.hours = h;
+    }
+    if (Object.keys(fields).length > 2) await record("item", fields, NOEV);
+    else if (h === null || h === startHours) return toast("Nothing changed.");
+    done("Saved. Your plan has been rebuilt.");
+  };
+  const undo = $("#undo");
+  if (undo) undo.onclick = async () => { await record("item", { op: "edit", item: id, title: null, scope: null, hours: null }, NOEV); done("Back to the original. Your plan has been rebuilt."); };
+  const skip = $("#skip");
+  if (skip) skip.onclick = async () => { await record("topic", { topic: id, skip: !v.skip }, NOEV); done(v.skip ? "Back in your plan." : "Left out. Its time goes to the other topics."); };
+  const hide = $("#hide");
+  if (hide) hide.onclick = async () => { if (!confirm(`Hide "${it.title}" from your plan?`)) return; await record("item", { op: "edit", item: id, hide: true }, NOEV); done("Hidden. Your plan has been rebuilt."); };
+  const del = $("#delete");
+  if (del) del.onclick = async () => { if (!confirm(`Delete "${it.title}"${parts ? " and its parts" : ""}?`)) return; await record("item", { op: "del", item: id }, NOEV); done("Deleted. Your plan has been rebuilt."); };
+}
+
+// ---------- add a topic or a part ----------
+function addScreen(root, parentArg) {
+  const bp = app.blueprint, ix = tree.index(bp);
+  const comp = parentArg?.startsWith("comp:") ? bp.competencies.find(c => c.id === parentArg.slice(5)) : null;
+  const parent = comp ? null : ix.get(parentArg);
+  if (!comp && !parent) return go("topics");
+  root.innerHTML = `
+    <header><a class="back" href="#/topics">← Topics</a><h1>${comp ? "Add a topic" : "Add a part"}</h1>
+      <p class="muted">${comp ? `Under ${esc(comp.name)}.` : `Under ${esc(parent.title)}.`} It joins your plan right away.</p></header>
+    <section class="card">
+      <label class="field">Title <input id="title" maxlength="80" placeholder="${comp ? "e.g. Dental and oral health" : "e.g. Drug interactions"}"></label>
+      <label class="field">What it covers <span class="muted small">(optional)</span> <textarea id="scope" rows="3" maxlength="300"></textarea></label>
+      <label class="field">Hours to study it <input type="number" id="hours" min="0.5" max="60" step="0.5" value="${comp ? 4 : 1}"></label>
+      <p class="muted small">${comp ? "A new topic adds this time to your plan." : "Adding a part adds its hours to the topic."}</p>
+      <button class="btn big" id="save">Add</button>
+    </section>`;
+  root.querySelector("#save").onclick = async () => {
+    const title = root.querySelector("#title").value.trim().slice(0, 80);
+    if (!title) return toast("Give it a title.");
+    const id = newId(parent?.id || null, randomId);
+    await record("item", { op: "add", item: id, parent: parent?.id || null, comp: comp?.id || null, title, scope: root.querySelector("#scope").value.trim().slice(0, 300),
+      hours: cleanHours(root.querySelector("#hours").value, comp ? 4 : 1) }, NOEV);
+    toast("Added. Your plan has been rebuilt.");
+    go("topics");
+  };
 }
 
 // ---------- plan ----------
@@ -333,10 +458,8 @@ function plan(root) {
           ${[0, Math.round(weekly / 2), weekly, weekly + 300].map(m => `<button class="chip${(state.weeks[wk.w] ?? weekly) === m ? " on" : ""}" data-wk="${wk.w}" data-min="${m}">${m ? hoursLabel(m) : "Off"}</button>`).join("")}</div>
       </details>`).join("")}` : ""}
     ${p.weeks.length ? `<section class="card exam-row"><b>${esc(longDate(p.set.examDate))}</b> · exam day. <button class="link-btn" id="schedule-csv">Download the whole schedule (CSV)</button></section>` : ""}
-    <h2 class="section-title">Master checklist</h2>
-    <p class="muted small">Every topic and its parts, with how much you've covered. Tap a topic to open it. To change a day, open the day from the weeks above.</p>
-    <section class="card topics" id="checklist">${checklist()}</section>`;
-  bindChecklist(root);
+    <section class="card" id="to-topics"><div class="row"><h2>Topics checklist</h2><a class="btn small ghost" href="#/topics">Open</a></div>
+      <p class="muted small">Every topic and its parts, with how much you've covered. Edit them there and this plan follows. To change a single day, open it from the weeks above.</p></section>`;
   const csv = root.querySelector("#schedule-csv");
   if (csv) csv.onclick = () => {
     const cell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -457,7 +580,7 @@ function topic(root, id) {
 // ---------- log ----------
 function log(root, topicArg, actArg, minArg, nodeArg) {
   const s = { day: dayKey(), act: ACTS[actArg] ? actArg : "learn", topic: topicArg && topicOf(topicArg) ? topicArg : (app.plan.today?.blocks?.find(b => b.topic)?.topic || "T01"),
-    min: +minArg > 0 ? +minArg : 30, covTouched: false, conf: null, src: "", node: "" };
+    min: +minArg > 0 ? +minArg : 30, covTouched: false, conf: null, srcs: [], diff: null, node: "" };
   const ix = tree.index(app.blueprint);
   if (nodeArg && ix.get(nodeArg)?.topic === s.topic && nodeArg !== s.topic) s.node = nodeArg;
   if (s.act === "mock" && !(+minArg > 0)) s.min = 270;
@@ -492,7 +615,11 @@ function log(root, topicArg, actArg, minArg, nodeArg) {
         <h3 class="section-title">How do you feel about this topic now?</h3>
         <div class="seg" id="conf">${[1, 2, 3, 4].map(c => `<button data-conf="${c}">${CONF[c]}</button>`).join("")}</div>
       </div>
-      <h3 class="section-title">Using <span class="muted small">(optional)</span></h3>
+      <div id="diff-field">
+        <h3 class="section-title">How hard was it? <span class="muted small">(optional)</span></h3>
+        <div class="seg" id="diff">${[1, 2, 3, 4].map(c => `<button data-diff="${c}">${DIFF[c]}</button>`).join("")}</div>
+      </div>
+      <h3 class="section-title">Tools used <span class="muted small">(pick any that you used)</span></h3>
       <div class="chips" id="src">${resources().map(r => `<button class="chip" data-src="${esc(r)}">${esc(r)}</button>`).join("")}</div>
       <label class="field">Note <span class="muted small">(optional)</span><textarea id="note" rows="2" maxlength="300" placeholder="What clicked, what to revisit"></textarea></label>
       <button class="btn big" id="save">Save</button>
@@ -515,12 +642,14 @@ function log(root, topicArg, actArg, minArg, nodeArg) {
     return s.act === "learn" ? Math.min(1, v.cov + (v.learnTarget ? s.min / v.learnTarget : 0)) : v.cov;
   };
   const sync = () => {
+    const mock = s.act === "mock";
     root.querySelectorAll("[data-act]").forEach(b => b.classList.toggle("on", b.dataset.act === s.act));
     root.querySelectorAll("[data-min]").forEach(b => b.classList.toggle("on", +b.dataset.min === s.min));
     root.querySelectorAll("[data-conf]").forEach(b => b.classList.toggle("on", +b.dataset.conf === s.conf));
-    root.querySelectorAll("[data-src]").forEach(b => b.classList.toggle("on", b.dataset.src === s.src));
+    root.querySelectorAll("[data-src]").forEach(b => { const on = s.srcs.includes(b.dataset.src); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+    root.querySelectorAll("[data-diff]").forEach(b => b.classList.toggle("on", +b.dataset.diff === s.diff));
+    $("#diff-field").hidden = mock;
     $("#act-detail").textContent = ACTS[s.act].detail;
-    const mock = s.act === "mock";
     $("#topic-field").hidden = mock;
     if (mock) $("#node-field").hidden = true;
     $("#mock-field").hidden = !mock;
@@ -544,7 +673,8 @@ function log(root, topicArg, actArg, minArg, nodeArg) {
   $("#node").onchange = e => { s.node = e.target.value; s.covTouched = false; sync(); };
   $("#cov").oninput = () => { s.covTouched = true; $("#cov-label").textContent = `${$("#cov").value}%`; };
   root.querySelectorAll("[data-conf]").forEach(b => b.onclick = () => { s.conf = s.conf === +b.dataset.conf ? null : +b.dataset.conf; sync(); });
-  root.querySelectorAll("[data-src]").forEach(b => b.onclick = () => { s.src = s.src === b.dataset.src ? "" : b.dataset.src; sync(); });
+  root.querySelectorAll("[data-src]").forEach(b => b.onclick = () => { const t = b.dataset.src; s.srcs = s.srcs.includes(t) ? s.srcs.filter(x => x !== t) : [...s.srcs, t]; sync(); });
+  root.querySelectorAll("[data-diff]").forEach(b => b.onclick = () => { s.diff = s.diff === +b.dataset.diff ? null : +b.dataset.diff; sync(); });
   $("#save").onclick = async () => {
     const min = Math.round(+$("#min").value);
     if (!(min > 0)) return toast("Enter how many minutes you studied.");
@@ -568,7 +698,8 @@ function log(root, topicArg, actArg, minArg, nodeArg) {
         if (s.covTouched || s.act === "learn") fields.cov = cov;
       }
     }
-    if (s.src) fields.src = s.src;
+    if (s.srcs.length) fields.srcs = s.srcs;
+    if (s.diff && s.act !== "mock") fields.diff = s.diff;
     const noteText = $("#note").value.trim();
     if (noteText) fields.note = noteText.slice(0, 300);
     $("#save").disabled = true;
@@ -719,7 +850,7 @@ function progress(root) {
     cells.push(`<i class="l${level}${day > dayKey() ? " future" : ""}" title="${shortDate(day)}: ${minutesLabel(min)}"></i>`);
   }
   const byAct = {}, bySrc = {};
-  for (const l of state.logs) { byAct[l.act] = (byAct[l.act] || 0) + l.min; if (l.src) bySrc[l.src] = (bySrc[l.src] || 0) + l.min; }
+  for (const l of state.logs) { byAct[l.act] = (byAct[l.act] || 0) + l.min; for (const t of l.srcs) bySrc[t] = (bySrc[t] || 0) + l.min / l.srcs.length; }
   const actMax = Math.max(1, ...Object.values(byAct)), srcMax = Math.max(1, ...Object.values(bySrc));
   const earned = app.badges.filter(b => b.earned);
   // Earned milestones, then the four closest; the rest wait behind a fold.
@@ -770,7 +901,7 @@ function progress(root) {
     <section class="card">
       <h2>Where the time goes</h2>
       ${Object.entries(byAct).sort((a, b) => b[1] - a[1]).map(([k, m]) => `<div class="bar-row"><span>${esc(ACTS[k]?.name || k)}</span><span class="bar"><i style="width:${Math.round(m / actMax * 100)}%"></i></span><span class="small">${hoursLabel(m)}</span></div>`).join("") || `<p class="muted">Nothing logged yet.</p>`}
-      ${Object.keys(bySrc).length ? `<h3 class="section-title">By resource</h3>${Object.entries(bySrc).sort((a, b) => b[1] - a[1]).map(([k, m]) => `<div class="bar-row"><span>${esc(k)}</span><span class="bar"><i style="width:${Math.round(m / srcMax * 100)}%"></i></span><span class="small">${hoursLabel(m)}</span></div>`).join("")}` : ""}
+      ${Object.keys(bySrc).length ? `<h3 class="section-title">By tool <span class="muted small">(time shared when you used more than one)</span></h3>${Object.entries(bySrc).sort((a, b) => b[1] - a[1]).map(([k, m]) => `<div class="bar-row"><span>${esc(k)}</span><span class="bar"><i style="width:${Math.round(m / srcMax * 100)}%"></i></span><span class="small">${hoursLabel(m)}</span></div>`).join("")}` : ""}
     </section>
     <a class="btn ghost" href="#/history">All sessions</a>`;
 }
@@ -781,7 +912,7 @@ function historyList(logs, removable) {
     const head = l.day !== last ? `<li class="h-day">${esc(longDate(l.day))}</li>` : "";
     last = l.day;
     const what = l.act === "mock" ? esc(l.name || "Mock exam") : esc(topicTitle(l.topic));
-    const extra = [l.q ? `${l.ok}/${l.q} correct` : "", l.pct !== null && l.pct !== undefined ? `${l.pct}%` : "", l.cov !== null && l.cov !== undefined && l.act !== "mock" ? `${pct(l.cov)} covered` : "", l.conf ? CONF[l.conf] : "", l.src].filter(Boolean).join(" · ");
+    const extra = [l.q ? `${l.ok}/${l.q} correct` : "", l.pct !== null && l.pct !== undefined ? `${l.pct}%` : "", l.cov !== null && l.cov !== undefined && l.act !== "mock" ? `${pct(l.cov)} covered` : "", l.conf ? CONF[l.conf] : "", l.diff ? `felt ${DIFF[l.diff].toLowerCase()}` : "", l.srcs.join(", ")].filter(Boolean).join(" · ");
     return `${head}<li class="h-item"><span class="act act-${l.act}">${ACT_LABEL[l.act] || l.act}</span>
       <span class="block-main"><span class="block-title">${what}</span>${extra ? `<span class="block-why">${esc(extra)}</span>` : ""}${l.note ? `<span class="block-why">“${esc(l.note)}”</span>` : ""}</span>
       <span class="block-min">${minutesLabel(l.min)}</span>${removable ? `<button class="icon" data-undo="${esc(l.id)}" aria-label="Remove">✕</button>` : ""}</li>`;
@@ -802,8 +933,8 @@ function history(root) {
   });
   root.querySelector("#csv").onclick = () => {
     const cell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const rows = [["date", "activity", "topic", "minutes", "questions", "correct", "score_pct", "covered_pct", "confidence", "resource", "note"]];
-    for (const l of logs.slice().reverse()) rows.push([l.day, l.act, l.act === "mock" ? l.name : `${l.topic} ${topicTitle(l.topic)}`, l.min, l.q || "", l.q ? l.ok : "", l.pct ?? "", l.cov !== null ? Math.round(l.cov * 100) : "", l.conf ? CONF[l.conf] : "", l.src, l.note]);
+    const rows = [["date", "activity", "topic", "minutes", "questions", "correct", "score_pct", "covered_pct", "confidence", "difficulty", "tools", "note"]];
+    for (const l of logs.slice().reverse()) rows.push([l.day, l.act, l.act === "mock" ? l.name : `${l.topic} ${topicTitle(l.topic)}`, l.min, l.q || "", l.q ? l.ok : "", l.pct ?? "", l.cov !== null ? Math.round(l.cov * 100) : "", l.conf ? CONF[l.conf] : "", l.diff ? DIFF[l.diff] : "", l.srcs.join("; "), l.note]);
     download(`pebc-study-log-${dayKey()}.csv`, rows.map(r => r.map(cell).join(",")).join("\r\n"), "text/csv");
   };
 }
@@ -986,4 +1117,4 @@ function noContent(root) {
   root.innerHTML = `<header><h1>Almost there</h1></header><section class="card"><p>${esc(app.contentError || "Connect to the internet once so this device can download the plan's topic list.")}</p><button class="btn" onclick="location.reload()">Try again</button></section>`;
 }
 
-export const screens = { today, plan, topic, day: dayScreen, pick: pickScreen, log, progress, history, setup, settings, connect, learners, noContent };
+export const screens = { today, plan, topics: topicsScreen, edit: editScreen, add: addScreen, topic, day: dayScreen, pick: pickScreen, log, progress, history, setup, settings, connect, learners, noContent };

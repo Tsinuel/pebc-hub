@@ -186,7 +186,7 @@ details.week-card.final { border-left: 4px solid var(--mock); }
 .setup-row { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .4rem 0; border-top: 1px solid var(--rule); font-size: .92rem; }
 .setup-row span { min-width: 0; }
 
-nav#nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--rule); padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+nav#nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--surface); border-top: 1px solid var(--rule); padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 nav#nav a { display: grid; justify-items: center; gap: .1rem; padding: .5rem 0 .55rem; font-size: .75rem; color: var(--muted); text-decoration: none; }
 nav#nav a span { font-size: 1.1rem; line-height: 1; }
 nav#nav a.on { color: var(--accent); font-weight: 600; }
@@ -245,3 +245,16 @@ nav#nav a.log-tab span { display: grid; place-items: center; width: 2rem; height
 .countdown .count { font-size: 1.6rem; color: var(--accent); }
 
 .test-banner { display: inline-block; margin: 0 0 .4rem; padding: .15rem .6rem; border-radius: 999px; font-size: .78rem; font-weight: 600; background: var(--warn-soft); color: var(--warn); }
+
+/* ---- editing the topic list ---- */
+.cl-edit, .lock { appearance: none; border: 0; background: none; color: var(--muted); font-size: 1rem; min-width: 2.2rem; min-height: 2.75rem; cursor: pointer; padding: 0; flex: 0 0 auto; }
+.cl-edit:hover, .lock:hover { color: var(--accent); }
+.lock { min-height: 0; min-width: 0; font-size: .85rem; padding: 0 .3rem; vertical-align: middle; }
+.pebc { margin: .5rem 0 .2rem; }
+.pebc summary { cursor: pointer; font-size: .9rem; padding: .3rem 0; }
+.pebc-list { list-style: none; margin: .2rem 0 0; padding: 0; display: grid; gap: .1rem; }
+.pebc-list li { display: grid; grid-template-columns: 2.4rem 1fr auto; gap: .4rem; align-items: baseline; font-size: .88rem; padding: .3rem 0; border-top: 1px solid var(--rule); }
+.pebc-code { color: var(--muted); font-variant-numeric: tabular-nums; }
+.notice { margin: .5rem 0; padding: .6rem .8rem; border-radius: 8px; background: var(--warn-soft); color: var(--warn); font-size: .9rem; }
+.field textarea { width: 100%; font: inherit; padding: .55rem .7rem; border: 1.5px solid var(--rule); border-radius: 8px; background: var(--surface); color: var(--ink); resize: vertical; }
+.btn.danger { background: var(--low); color: #fff; border-color: var(--low); }

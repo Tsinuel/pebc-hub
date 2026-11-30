@@ -22,7 +22,7 @@ export function badges(blueprint, state, plan, goals) {
   const add = (id, title, detail, earned, progress = null) => list.push({ id, title, detail, earned: !!earned, progress });
   for (const h of HOURS) add(`h${h}`, h === 1 ? "First hour" : `${h} hours`, h === 1 ? "Your first hour of study logged." : `${h} hours of study logged.`, hours >= h, Math.min(1, hours / h));
   add("topic1", "First topic covered", "Covered a whole topic at least once.", covered.length >= 1);
-  add("started-all", "Every topic started", "Started all 19 topics.", blueprint.topics.every(t => views[t.id].cov > 0 || views[t.id].skip), blueprint.topics.filter(t => views[t.id].cov > 0).length / blueprint.topics.length);
+  add("started-all", "Every topic started", `Started all ${blueprint.topics.length} topics.`, blueprint.topics.every(t => views[t.id].cov > 0 || views[t.id].skip), blueprint.topics.filter(t => views[t.id].cov > 0).length / blueprint.topics.length);
   add("half", "Halfway", "Covered half the exam, weighted by each topic's share.", weighted >= 0.5, Math.min(1, weighted / 0.5));
   add("clinical", "Clinical care covered", "Every clinical topic covered once. Half the exam.", allCovered("clinical"));
   add("distribution", "Distribution covered", "Both distribution topics covered. A fifth of the exam.", allCovered("distribution"));

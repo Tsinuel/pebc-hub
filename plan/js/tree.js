@@ -11,13 +11,13 @@ export function index(blueprint) {
   if (cache.has(blueprint)) return cache.get(blueprint);
   const map = new Map();
   const add = (n, topic, parent, depth) => {
-    const item = { id: n.id, title: n.title, scope: n.scope || "", hours: Number(n.hours) || 0, topic, parent, depth, children: [], leaves: [] };
+    const item = { id: n.id, title: n.title, scope: n.scope || "", hours: Number(n.hours) || 0, topic, parent, depth, children: [], leaves: [], custom: !!n.custom, edited: !!n.edited };
     map.set(item.id, item);
     item.children = (n.children || []).map(c => add(c, topic, item.id, depth + 1));
     item.leaves = item.children.length ? item.children.flatMap(c => c.leaves) : [item.id];
     return item;
   };
-  for (const t of blueprint.topics) add({ id: t.id, title: t.title, scope: t.scope, hours: t.hours, children: t.tree }, t.id, null, 0);
+  for (const t of blueprint.topics) add({ id: t.id, title: t.title, scope: t.scope, hours: t.hours, children: t.tree, custom: t.custom }, t.id, null, 0);
   cache.set(blueprint, map);
   return map;
 }

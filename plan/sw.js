@@ -4,7 +4,7 @@
 const SHELL = "pebcplan-shell-v2";
 const FILES = ["./", "index.html", "styles.css", "manifest.webmanifest", "icon-192.png",
   "js/app.js", "js/screens.js", "js/data.js", "js/remote.js", "js/store.js",
-  "exam-dates.json", "js/model.js", "js/tree.js", "js/planner.js", "js/badges.js", "js/notes.js", "js/util.js"];
+  "exam-dates.json", "js/model.js", "js/edits.js", "js/tree.js", "js/planner.js", "js/badges.js", "js/notes.js", "js/util.js"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(SHELL).then(cache => cache.addAll(FILES)).catch(() => {}).then(() => self.skipWaiting()));

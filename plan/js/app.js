@@ -4,13 +4,14 @@ import * as data from "./data.js";
 import { kv } from "./store.js";
 import { fold } from "./model.js";
 import { buildPlan, weekGoals, readiness } from "./planner.js";
+import { effective } from "./edits.js";
 import { badges } from "./badges.js";
 import { note } from "./notes.js";
 import { esc } from "./util.js";
 import { screens } from "./screens.js";
 
 export const app = {
-  user: null, learner: null, blueprint: null, state: null, plan: null, goals: null, badges: [], ready: null,
+  user: null, learner: null, base: null, blueprint: null, state: null, plan: null, goals: null, badges: [], ready: null,
   sync: { state: "idle", message: "", last: null },
 };
 window.PEBCPLAN = app;     // for the self-test
@@ -28,8 +29,10 @@ export function toast(message, kind = "") {
 }
 
 export async function refresh({ celebrate = false } = {}) {
-  if (!app.user || !app.blueprint) return;
+  if (!app.user || !app.base) return;
   app.state = fold(await data.localEvents(app.user));
+  // The plan always works from the published topic list plus her own changes to it.
+  app.blueprint = effective(app.base, app.state);
   app.plan = buildPlan(app.blueprint, app.state);
   app.goals = weekGoals(app.state, app.plan.set, app.plan.todayKey);
   app.ready = readiness(app.blueprint, app.plan.views);
@@ -123,7 +126,7 @@ export function render() {
   if (!app.blueprint) return screens.noContent(view());
   if (!app.state.settings.setupDone && name !== "settings") return screens.setup(view());
   nav.hidden = name === "setup";
-  const tab = { topic: "plan", day: "plan", pick: "plan", history: "progress", settings: "" }[name] ?? name;
+  const tab = { topic: "topics", edit: "topics", add: "topics", day: "plan", pick: "plan", history: "progress", settings: "" }[name] ?? name;
   for (const a of nav.querySelectorAll("a")) a.classList.toggle("on", a.dataset.route === tab);
   (screens[name] || screens.today)(view(), ...args);
   if (!render.keepScroll) window.scrollTo(0, 0);
@@ -160,18 +163,20 @@ async function refreshProfile() {
 
 async function loadBlueprint() {
   try {
-    app.blueprint = await data.syncBlueprint();
+    app.base = await data.syncBlueprint();
   } catch (error) {
-    app.blueprint = await data.cachedBlueprint();
-    if (!app.blueprint) { app.contentError = error.message; return; }
+    app.base = await data.cachedBlueprint();
+    if (!app.base) { app.contentError = error.message; return; }
     if (error.status === 0) setSync("offline", error.message);
   }
   // PEBC's published exam days are public and ship with the app, so choosing the exam day works even
   // when this device has an older cached topic list or can't reach the private repository.
-  if (!app.blueprint.exam?.sittings?.length) {
+  app.blueprint = app.base;
+  if (!app.base.exam?.sittings?.length) {
     try {
       const dates = await (await fetch("exam-dates.json", { cache: "no-cache" })).json();
-      app.blueprint = { ...app.blueprint, exam: { ...(app.blueprint.exam || {}), sittings: dates.sittings, datesSource: dates.source, datesChecked: dates.checked } };
+      app.base = { ...app.base, exam: { ...(app.base.exam || {}), sittings: dates.sittings, datesSource: dates.source, datesChecked: dates.checked } };
+      app.blueprint = app.base;
     } catch { /* offline with no copy: the list stays empty */ }
   }
 }
@@ -183,7 +188,7 @@ async function boot() {
   window.addEventListener("hashchange", render);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden" && app.state?.pending) data.push(app.user).catch(() => {});
-    if (document.visibilityState === "visible" && app.user && app.blueprint) { refresh().then(() => { render.keepScroll = true; render(); }); }
+    if (document.visibilityState === "visible" && app.user && app.base) { refresh().then(() => { render.keepScroll = true; render(); }); }
   });
   window.addEventListener("online", () => syncNow());
   setInterval(() => { if (app.state?.pending && app.sync.state !== "busy") syncNow({ pullFirst: false }); }, 120000);
