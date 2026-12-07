@@ -953,19 +953,56 @@ function ring(value, label, sub, target = null) {
   return `<div class="ring-wrap"><div class="ring" style="--p:${clamp(value ?? 0, 0, 1)}"${target ? ` data-target="${target}"` : ""}><span>${value === null ? "–" : pct(value)}</span></div><b>${esc(label)}</b><span class="muted small">${esc(sub)}</span></div>`;
 }
 
+// ---------- the study calendar (Progress) ----------
+const CAL_LEVELS = [[1, "Under 1 h"], [2, "1–3 h"], [3, "3–6 h"], [4, "6 h or more"]];
+const calLevel = min => (min <= 0 ? 0 : min < 60 ? 1 : min < 180 ? 2 : min < 360 ? 3 : 4);
+const cal = { month: "", day: "" };
+function drawCalendar(card) {
+  const today = dayKey(), state = app.state;
+  if (!cal.month) cal.month = today.slice(0, 7);
+  const first = `${cal.month}-01`, [y, m] = cal.month.split("-").map(Number);
+  const monthName = new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const days = [];
+  for (let d = first; d.slice(0, 7) === cal.month; d = addDays(d, 1)) days.push(d);
+  const planned = new Set(app.plan.days.filter(d => d.day >= today && d.blocks.length).map(d => d.day));
+  const total = days.reduce((a, d) => a + (state.byDay[d] || 0), 0), studied = days.filter(d => (state.byDay[d] || 0) > 0).length;
+  const prevMonth = addDays(first, -1).slice(0, 7), nextMonth = addDays(days[days.length - 1], 1).slice(0, 7);
+  const earliest = (state.firstDay || today).slice(0, 7), exam = app.plan.set.examDate ? app.plan.set.examDate.slice(0, 7) : today.slice(0, 7);
+  const canPrev = cal.month > earliest, canNext = cal.month < (exam > today.slice(0, 7) ? exam : today.slice(0, 7));
+  if (cal.day && cal.day.slice(0, 7) !== cal.month) cal.day = "";
+  const cells = [...Array(weekday(first)).fill('<i class="blank" aria-hidden="true"></i>'), ...days.map(d => {
+    const min = state.byDay[d] || 0;
+    return `<button class="cd l${calLevel(min)}${d === today ? " today" : ""}${d === cal.day ? " sel" : ""}${d > today ? " future" : ""}" data-day="${d}" aria-label="${esc(longDate(d))}: ${min ? minutesLabel(min) : "nothing logged"}${planned.has(d) ? ", planned" : ""}"${d === cal.day ? ' aria-pressed="true"' : ""}><span>${+d.slice(8)}</span>${planned.has(d) ? '<s title="Something is planned"></s>' : ""}</button>`;
+  })];
+  const dayLogs = cal.day ? state.logs.filter(l => l.day === cal.day) : [];
+  card.innerHTML = `
+    <div class="cal-head"><button class="icon" id="cal-prev" aria-label="Previous month"${canPrev ? "" : " disabled"}>‹</button>
+      <div><h2>${esc(monthName)}</h2><p class="small muted">${total ? `${hoursLabel(total)} on ${plural(studied, "day")}` : "Nothing logged this month"}</p></div>
+      <button class="icon" id="cal-next" aria-label="Next month"${canNext ? "" : " disabled"}>›</button></div>
+    <div class="cal-grid" role="group" aria-label="${esc(monthName)}">${WEEKDAYS.map(w => `<b>${w[0]}</b>`).join("")}${cells.join("")}</div>
+    <div class="cal-legend small muted"><span>Studied:</span>${CAL_LEVELS.map(([l, t]) => `<span class="lg"><i class="key l${l}"></i>${t}</span>`).join("")}<span class="lg"><i class="key plan"></i>Planned</span></div>
+    ${cal.day ? `<div class="cal-day"><h3 class="section-title">${esc(longDate(cal.day))}</h3>
+      ${dayLogs.length ? historyList(dayLogs, true) : `<p class="muted small">${cal.day > today ? "Nothing logged yet." : "Nothing logged on this day."}</p>`}
+      <div class="actions">${cal.day >= today ? `<a class="btn small ghost" href="#/day/${cal.day}">See this day's plan</a>` : ""}<a class="btn small ghost" href="#/log">Log a session</a></div></div>`
+      : `<p class="muted small">Tap a day to see what you logged, or to correct it.</p>`}`;
+  const redraw = () => drawCalendar(card);
+  card.querySelector("#cal-prev").onclick = () => { cal.month = prevMonth; cal.day = ""; redraw(); };
+  card.querySelector("#cal-next").onclick = () => { cal.month = nextMonth; cal.day = ""; redraw(); };
+  card.querySelectorAll("[data-day]").forEach(b => b.onclick = () => { cal.day = cal.day === b.dataset.day ? "" : b.dataset.day; redraw(); });
+  card.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => {
+    if (!confirm("Remove this session?")) return;
+    await record("undo", { ref: b.dataset.undo }, { celebrate: false });
+    toast("Removed.");
+    render.keepScroll = true;
+    render();
+  });
+}
+
 function progress(root) {
   const { state, plan: p, ready, goals, blueprint } = app;
   const set = p.set;
   const recent = goals.weeks.slice(-8);
   const maxWeek = Math.max(1, ...recent.map(w => Math.max(w.logged, w.goal)));
-  // Calendar: the last 12 weeks, Monday to Sunday.
-  const start = addDays(weekOf(dayKey()), -77);
-  const cells = [];
-  for (let i = 0; i < 84; i++) {
-    const day = addDays(start, i), min = state.byDay[day] || 0;
-    const level = min === 0 ? 0 : min < 45 ? 1 : min < 90 ? 2 : min < 150 ? 3 : 4;
-    cells.push(`<i class="l${level}${day > dayKey() ? " future" : ""}" title="${shortDate(day)}: ${minutesLabel(min)}"></i>`);
-  }
   const byAct = {}, bySrc = {};
   for (const l of state.logs) { byAct[l.act] = (byAct[l.act] || 0) + l.min; for (const t of l.srcs) bySrc[t] = (bySrc[t] || 0) + l.min / l.srcs.length; }
   const actMax = Math.max(1, ...Object.values(byAct)), srcMax = Math.max(1, ...Object.values(bySrc));
@@ -999,11 +1036,7 @@ function progress(root) {
         <span class="week-bar"><i style="height:${Math.round(w.logged / maxWeek * 100)}%"></i><s style="bottom:${Math.round(w.goal / maxWeek * 100)}%"></s></span>
         <span>${shortDate(w.w).replace(" ", "<br>")}</span></div>`).join("") || `<p class="muted">Log your first session to see this.</p>`}</div>
     </section>
-    <section class="card">
-      <h2>Last 12 weeks</h2>
-      <div class="cal">${cells.join("")}</div>
-      <div class="row small muted"><span>${shortDate(start)}</span><span>less <i class="key l1"></i><i class="key l2"></i><i class="key l3"></i><i class="key l4"></i> more</span></div>
-    </section>
+    <section class="card" id="cal-card"></section>
     <section class="card">
       <h2>Mock exams</h2>
       ${state.mocks.length ? state.mocks.map(m => `<div class="bar-row"><span>${esc(m.name || "Mock")} <span class="muted small">${shortDate(m.day)}</span></span>
@@ -1021,6 +1054,7 @@ function progress(root) {
       ${Object.keys(bySrc).length ? `<h3 class="section-title">By tool <span class="muted small">(time shared when you used more than one)</span></h3>${Object.entries(bySrc).sort((a, b) => b[1] - a[1]).map(([k, m]) => `<div class="bar-row"><span>${esc(k)}</span><span class="bar"><i style="width:${Math.round(m / srcMax * 100)}%"></i></span><span class="small">${hoursLabel(m)}</span></div>`).join("")}` : ""}
     </section>
     <a class="btn ghost" href="#/history">All sessions</a>`;
+  drawCalendar(root.querySelector("#cal-card"));
 }
 
 function historyList(logs, removable) {
