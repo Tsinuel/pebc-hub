@@ -4,13 +4,18 @@ import { dayKey, weekOf } from "./util.js";
 import { emptyItems, foldItem } from "./edits.js";
 
 // Event kinds:
-//  log     {day, topic, act: learn|practice|review|mock, min, q?, ok?, cov?, conf?, src?, note?, pct?, name?}
-//          a study session. cov = share of the topic covered so far (0-1), conf = 1-4 self-rating,
-//          q/ok = practice questions done/correct, pct = mock score when only a percentage is known.
+//  log     {day, topic, act: learn|practice|review|mock, min, left?, q?, ok?, conf?, src?, note?, pct?, name?}
+//          a study session. left = minutes she thinks are still needed to finish what she studied (the part,
+//          or the whole topic), conf = 1-4 self-rating, q/ok = practice questions done/correct,
+//          pct = mock score when only a percentage is known. Older sessions carry cov (share covered,
+//          0-1) instead of left; progress.js reads both.
 //  undo    {ref}                        removes a logged session entered by mistake
 //          node = a subtopic or sub-subtopic ID (e.g. T01.2.1) the session was about; topic stays the top-level topic.
-//  topic   {topic, hours?, skip?, pin?, cov?, conf?}   per-topic changes; each field: last write wins.
+//  topic   {topic, skip?, pin?, cov?, conf?, hours?}   per-topic changes; each field: last write wins.
 //          topic may be a subtopic ID (T01.2), in which case only cov and conf apply to that part.
+//          cov 1 = covered (already known, if nothing was studied), 0.5 = partly, 0 = not yet; hours is an
+//          older "time needed, start to finish" for the topic. Both feed progress.js.
+//  left    {item, min}                  her estimate of the time still needed for a topic or part (minutes)
 //  put     {day, topic, node?, act, min}  she chose to study this on that day (min 0 takes it back off)
 //  skip    {day, topic, off?}             keep this topic off that day (postponed); off:true undoes it
 //  fix     {ref, day?, topic?, node?, act?, min?, q?, ok?, note?}  corrects the logged session `ref`
@@ -30,23 +35,17 @@ export const ACTS = {
 export const CONF = { 1: "Lost", 2: "Shaky", 3: "Okay", 4: "Solid" };
 export const DIFF = { 1: "Easy", 2: "Okay", 3: "Hard", 4: "Very hard" };
 export const LEARNED = 0.9;
-export const FIXABLE = ["day", "topic", "node", "act", "min", "q", "ok", "note"];
+export const FIXABLE = ["day", "topic", "node", "act", "min", "q", "ok", "note", "left"];
 export const pinKey = (topic, node, act) => `${topic || ""}|${node || ""}|${act}`;
 
 const order = (a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : a.id < b.id ? -1 : 1);
 
 function emptyTopic() {
-  return {
-    hours: null, skip: false, pin: 0, cov: 0, covSet: false, conf: null, learnedDay: null,
-    learnMin: 0, practiceMin: 0, reviewMin: 0, min: 0, q: 0, ok: 0, practice: [], reviews: [], lastDay: null, logs: 0,
-    // Pace evidence: learning minutes up to the latest coverage report, and the coverage those
-    // minutes produced (excluding whatever was already covered before studying it here).
-    covStart: null, paceMin: 0, paceCov: 0,
-  };
+  return { skip: false, pin: 0, conf: null, learnMin: 0, practiceMin: 0, reviewMin: 0, min: 0, q: 0, ok: 0, practice: [], reviews: [], lastDay: null, logs: 0 };
 }
 
 function emptyNode() {
-  return { cov: 0, covSet: false, conf: null, learnedDay: null, min: 0, learnMin: 0, logs: 0, lastDay: null, q: 0, ok: 0, reviews: [] };
+  return { conf: null, min: 0, learnMin: 0, practiceMin: 0, logs: 0, lastDay: null, q: 0, ok: 0, reviews: [] };
 }
 
 export function fold(events) {
@@ -62,6 +61,7 @@ export function fold(events) {
   const list = sorted.map(e => (e.k === "log" && fixes[e.id] ? { ...e, ...fixes[e.id] } : e));
   const state = {
     settings: {}, weeks: {}, topics: {}, nodes: {}, pins: {}, skips: {}, open: {}, doneBy: {}, items: emptyItems(), logs: [], mocks: [], byDay: {}, migrated: new Set(),
+    prog: [],     // what changes progress, in the order it happened (read by progress.js)
     pending: 0, totalMin: 0, questions: 0, correct: 0, firstDay: null, lastDay: null,
   };
   const topic = id => (state.topics[id] ||= emptyTopic());
@@ -74,7 +74,7 @@ export function fold(events) {
         const min = Math.max(0, Number(ev.min) || 0);
         const day = ev.day || dayKey(Date.parse(ev.t));
         const entry = { id: ev.id, t: ev.t, day, topic: ev.topic || null, act: ev.act, min, q: Number(ev.q) || 0, ok: Number(ev.ok) || 0,
-          cov: ev.cov ?? null, conf: ev.conf ?? null, srcs: Array.isArray(ev.srcs) && ev.srcs.length ? ev.srcs.map(String) : ev.src ? [String(ev.src)] : [], diff: ev.diff ?? null, note: ev.note || "", pct: ev.pct ?? null, name: ev.name || "", m: ev.m || "", node: ev.node || "" };
+          cov: ev.cov ?? null, left: ev.left ?? null, conf: ev.conf ?? null, srcs: Array.isArray(ev.srcs) && ev.srcs.length ? ev.srcs.map(String) : ev.src ? [String(ev.src)] : [], diff: ev.diff ?? null, note: ev.note || "", pct: ev.pct ?? null, name: ev.name || "", m: ev.m || "", node: ev.node || "" };
         entry.src = entry.srcs.join(", ");
         state.logs.push(entry);
         state.totalMin += min;
@@ -102,40 +102,44 @@ export function fold(events) {
         if (nd) {
           nd.min += min; nd.logs++;
           if (entry.act === "learn") nd.learnMin += min;
+          if (entry.act === "practice") nd.practiceMin += min;
           if (!nd.lastDay || day > nd.lastDay) nd.lastDay = day;
           if (entry.act === "practice" && entry.q) { nd.q += entry.q; nd.ok += Math.min(entry.ok, entry.q); }
           if (entry.act === "review") nd.reviews.push(day);
           if (entry.conf) nd.conf = Number(entry.conf);
-          if (entry.cov !== null) setCoverage(nd, Number(entry.cov), day);
         }
-        if (entry.act === "learn") {
-          if (tp.covStart === null) tp.covStart = tp.covSet ? tp.cov : 0;
-          tp.learnMin += min;
-          if (entry.cov !== null && !nd) { tp.paceMin = tp.learnMin; tp.paceCov = Math.max(0, Math.min(1, Number(entry.cov)) - tp.covStart); }
+        // Learning and practice move a topic towards covered; reviews come after.
+        if (entry.act === "learn" || entry.act === "practice") {
+          const left = entry.left === null || entry.left === "" ? null : Math.max(0, Number(entry.left) || 0);
+          state.prog.push({ kind: "time", day, topic: entry.topic, item: entry.node || entry.topic, min, left, cov: left === null && entry.cov !== null ? Number(entry.cov) : null });
         }
+        if (entry.act === "learn") tp.learnMin += min;
         if (entry.act === "practice") {
           tp.practiceMin += min;
           if (entry.q) { tp.q += entry.q; tp.ok += Math.min(entry.ok, entry.q); tp.practice.push({ day, q: entry.q, ok: Math.min(entry.ok, entry.q) }); }
         }
         if (entry.act === "review") { tp.reviewMin += min; tp.reviews.push(day); }
-        if (entry.cov !== null && !nd) setCoverage(tp, Number(entry.cov), day);
         if (entry.conf && !nd) tp.conf = Number(entry.conf);
         break;
       }
       case "topic": {
         if (!ev.topic) break;
+        const day = dayKey(Date.parse(ev.t));
+        if (typeof ev.cov === "number") state.prog.push({ kind: "cov", day, item: ev.topic, topic: ev.topic.split(".")[0], cov: ev.cov });
         if (ev.topic.includes(".")) {      // a subtopic: only coverage and confidence
-          const nd = node(ev.topic);
-          if ("conf" in ev) nd.conf = ev.conf ? Number(ev.conf) : null;
-          if ("cov" in ev) ev.cov === null ? clearCoverage(nd) : setCoverage(nd, Number(ev.cov), dayKey(Date.parse(ev.t)));
+          if ("conf" in ev) node(ev.topic).conf = ev.conf ? Number(ev.conf) : null;
           break;
         }
         const tp = topic(ev.topic);
-        if ("hours" in ev) tp.hours = ev.hours === null ? null : Number(ev.hours);
+        if (typeof ev.hours === "number") state.prog.push({ kind: "total", day, item: ev.topic, topic: ev.topic, min: Math.max(0, ev.hours * 60) });
         if ("skip" in ev) tp.skip = !!ev.skip;
         if ("pin" in ev) tp.pin = ev.pin ? Date.parse(ev.t) : 0;
         if ("conf" in ev) tp.conf = ev.conf ? Number(ev.conf) : null;
-        if ("cov" in ev) ev.cov === null ? clearCoverage(tp) : setCoverage(tp, Number(ev.cov), dayKey(Date.parse(ev.t)));
+        break;
+      }
+      case "left": {
+        if (!ev.item || !(Number(ev.min) >= 0)) break;
+        state.prog.push({ kind: "left", day: dayKey(Date.parse(ev.t)), item: ev.item, topic: ev.item.split(".")[0], min: Number(ev.min) });
         break;
       }
       case "put": {
@@ -168,18 +172,6 @@ export function fold(events) {
   state.logs.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : a.t < b.t ? 1 : -1));
   state.mocks.sort((a, b) => (a.day < b.day ? -1 : 1));
   return state;
-}
-
-// Forget her own coverage figure: coverage then follows the time logged against the time the item needs.
-function clearCoverage(tp) {
-  tp.cov = 0; tp.covSet = false; tp.learnedDay = null;
-}
-
-function setCoverage(tp, cov, day) {
-  tp.cov = Math.min(1, Math.max(0, cov));
-  tp.covSet = true;
-  if (tp.cov >= LEARNED) tp.learnedDay ||= day;
-  else tp.learnedDay = null;
 }
 
 export function minutesInWeek(state, w) {

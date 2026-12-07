@@ -304,3 +304,16 @@ label.check input { margin-top: .2rem; }
 .key.plan { background: transparent; border: 1px solid var(--rule); position: relative; }
 .key.plan::after { content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: var(--accent); }
 .cal-day { margin-top: .8rem; border-top: 1px solid var(--rule); padding-top: .2rem; }
+
+/* Hours-based progress: parts' hours, the later weeks' outline, the weekly check-in */
+.part-meta { display: inline-flex; align-items: center; flex: 0 0 auto; }
+.part-hours { font-variant-numeric: tabular-nums; }
+.part-meta .cl-edit { min-height: 2.2rem; }
+a.cl-edit { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.outline { list-style: none; padding: 0; margin: .3rem 0; display: grid; gap: .15rem; font-size: .9rem; }
+.outline .ldot { margin-right: .35rem; }
+details.week-days > summary { cursor: pointer; color: var(--muted); margin-top: .3rem; }
+#time-card .inline { gap: .6rem; }
+#time-card .inline .field { flex: 1 1 8rem; }
+#lefts { margin-bottom: .3rem; }
+#checkin-card .actions { align-items: center; }

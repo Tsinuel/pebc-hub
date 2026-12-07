@@ -189,7 +189,7 @@ export function render() {
   if (!app.blueprint) return screens.noContent(view());
   if (!app.state.settings.setupDone && name !== "settings") return screens.setup(view());
   nav.hidden = name === "setup";
-  const tab = { topic: "topics", edit: "topics", add: "topics", day: "plan", pick: "plan", history: "progress", fixlog: "progress", settings: "" }[name] ?? name;
+  const tab = { topic: "topics", edit: "topics", add: "topics", day: "plan", pick: "plan", history: "progress", fixlog: "progress", checkin: "today", settings: "" }[name] ?? name;
   for (const a of nav.querySelectorAll("a")) a.classList.toggle("on", a.dataset.route === tab);
   (screens[name] || screens.today)(view(), ...args);
   if (!render.keepScroll) window.scrollTo(0, 0);
