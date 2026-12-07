@@ -326,9 +326,11 @@ function editScreen(root, id) {
   const top = it.depth === 0, v = app.plan.views[it.topic], parts = it.children.length;
   const ownHours = top && !it.custom && !parts;
   const startHours = ownHours ? Math.round(v.planned / 60 * 2) / 2 : it.hours;
+  const logged = top ? app.state.topics[id]?.learnMin || 0 : app.state.nodes[id]?.learnMin || 0;
   const hoursField = parts ? `<p class="small">Hours add up from its parts: <b>${hoursLabel(it.hours * 60)}</b>. Change a part's hours to change this.</p>`
     : `<label class="field">${ownHours ? "Hours this topic needs, start to finish" : "Hours to study it"} <input type="number" id="hours" min="0.5" max="${ownHours ? 200 : 60}" step="0.5" value="${startHours}"></label>
-       <p class="muted small">${ownHours ? "Your own estimate; it replaces the automatic one." : "Changing hours changes how much time the plan gives it."}</p>`;
+       <p class="muted small">${ownHours ? "Your own estimate; it replaces the automatic one." : "Changing hours changes how much time the plan gives it."} You can change it even after logging sessions.</p>
+       ${logged ? `<label class="check"><input type="checkbox" id="recalc" checked> Recalculate coverage from the time logged <span class="muted small">(${hoursLabel(logged)} of learning logged ÷ time needed, never above 80%. Replaces the coverage figure you set.)</span></label>` : ""}`;
   const origin = it.custom ? "Added by you." : "From the study plan. PEBC doesn't publish topics below its six competencies, so you can reshape this.";
   root.innerHTML = `
     <header><a class="back" href="#/topics">← Topics</a><h1>Edit ${top ? "topic" : "part"}</h1><p class="muted">${esc(origin)}</p></header>
@@ -362,6 +364,7 @@ function editScreen(root, id) {
     if (h !== null && h !== startHours) {
       if (ownHours) await record("topic", { topic: id, hours: h }, NOEV); else fields.hours = h;
     }
+    if (h !== null && h !== startHours && $("#recalc")?.checked) await record("topic", { topic: id, cov: null }, NOEV);
     if (Object.keys(fields).length > 2) await record("item", fields, NOEV);
     else if (h === null || h === startHours) return toast("Nothing changed.");
     done("Saved. Your plan has been rebuilt.");
@@ -512,6 +515,7 @@ function topic(root, id) {
   const covSteps = [0, 0.25, 0.5, 0.75, 1];
   const nearest = covSteps.reduce((a, b) => (Math.abs(b - v.cov) < Math.abs(a - v.cov) ? b : a));
   const hours = Math.round(v.planned / 60 * 2) / 2;
+  const learnLogged = app.state.topics[id]?.learnMin || 0;
   root.innerHTML = `
     <header><a class="back" href="#/plan">← Plan</a><h1>${esc(t.title)}</h1>
       <p class="muted">${esc(compName(t.competency))} · about ${pct(t.weight)} of the exam</p></header>
@@ -539,10 +543,11 @@ function topic(root, id) {
     <section class="card">
       <h2>Planning</h2>
       <p id="estimate">${estimateText(t, v)}</p>
+      ${parted ? "" : `<p class="small">Learning time logged: <b>${hoursLabel(learnLogged)}</b> of <b>${hoursLabel(v.learnTarget)}</b> planned for learning.</p>`}
       ${v.own ? `<button class="link-btn" id="auto-hours">Go back to the automatic estimate</button>` : ""}
-      <details${v.own ? " open" : ""}><summary class="small">Set your own estimate</summary>
-        <label class="field">Hours this topic needs, start to finish <span class="inline"><input type="number" id="hours" min="0" max="200" step="0.5" value="${hours}"><button class="btn small ghost" id="save-hours">Save</button></span></label>
-        <p class="muted small">Your own figure replaces the automatic estimate for this topic.</p></details>
+      <label class="field">Hours this topic needs, start to finish <span class="inline"><input type="number" id="hours" min="0" max="200" step="0.5" value="${hours}"><button class="btn small ghost" id="save-hours">Save</button></span></label>
+      <p class="muted small">Change it whenever your own sense of the time needed changes, even after you've logged sessions. Your own figure replaces the automatic estimate.</p>
+      ${parted ? `<p class="muted small">Coverage of this topic comes from its parts. Change a part's hours to recalculate that part.</p>` : `<label class="check"><input type="checkbox" id="recalc"${learnLogged ? " checked" : ""}> Recalculate coverage from the time logged <span class="muted small">(time logged ÷ time needed for learning, never above 80%. Replaces the coverage figure you set; you can set it again any time.)</span></label>`}
       <div class="actions">
         <button class="btn small ${v.pin ? "" : "ghost"}" id="pin">${v.pin ? "Next up ✓" : "Do this next"}</button>
         <button class="btn small ghost" id="skip">${v.skip ? "Put back in the plan" : "Leave out of the plan"}</button>
@@ -566,10 +571,12 @@ function topic(root, id) {
     toast("Marked as covered.");
     render.keepScroll = true; render();
   });
-  root.querySelector("#save-hours").onclick = () => {
+  root.querySelector("#save-hours").onclick = async () => {
     const h = +root.querySelector("#hours").value;
     if (!(h >= 0)) return toast("Enter the hours as a number.");
-    topicEvent({ hours: h }, "Saved. The plan has been rebuilt.");
+    const re = root.querySelector("#recalc");
+    if (re && re.checked) await record("topic", { topic: id, cov: null }, NOEV);
+    topicEvent({ hours: h }, re && re.checked ? "Saved. Coverage now follows the time you've logged." : "Saved. The plan has been rebuilt.");
   };
   const auto = root.querySelector("#auto-hours");
   if (auto) auto.onclick = () => topicEvent({ hours: null }, "Back to the automatic estimate.");
@@ -1021,17 +1028,68 @@ function historyList(logs, removable) {
   return `<ul class="history">${logs.map(l => {
     const head = l.day !== last ? `<li class="h-day">${esc(longDate(l.day))}</li>` : "";
     last = l.day;
-    const what = l.act === "mock" ? esc(l.name || "Mock exam") : esc(topicTitle(l.topic));
+    const what = l.act === "mock" ? esc(l.name || "Mock exam") : esc(l.node ? `${nodeTitle(l.node)} · ${topicTitle(l.topic)}` : topicTitle(l.topic));
     const extra = [l.q ? `${l.ok}/${l.q} correct` : "", l.pct !== null && l.pct !== undefined ? `${l.pct}%` : "", l.cov !== null && l.cov !== undefined && l.act !== "mock" ? `${pct(l.cov)} covered` : "", l.conf ? CONF[l.conf] : "", l.diff ? `felt ${DIFF[l.diff].toLowerCase()}` : "", l.srcs.join(", ")].filter(Boolean).join(" · ");
     return `${head}<li class="h-item"><span class="act act-${l.act}">${ACT_LABEL[l.act] || l.act}</span>
       <span class="block-main"><span class="block-title">${what}</span>${extra ? `<span class="block-why">${esc(extra)}</span>` : ""}${l.note ? `<span class="block-why">“${esc(l.note)}”</span>` : ""}</span>
-      <span class="block-min">${minutesLabel(l.min)}</span>${removable ? `<button class="icon" data-undo="${esc(l.id)}" aria-label="Remove">✕</button>` : ""}</li>`;
+      <span class="block-min">${minutesLabel(l.min)}</span>${removable ? `<span class="h-actions"><a class="icon" href="#/fixlog/${esc(l.id)}" aria-label="Correct this session">✎</a><button class="icon" data-undo="${esc(l.id)}" aria-label="Remove">✕</button></span>` : ""}</li>`;
   }).join("")}</ul>`;
+}
+
+// Correct a logged session: the day, what it was against, the activity, the minutes and the questions.
+function fixLog(root, id) {
+  const l = app.state.logs.find(x => x.id === id);
+  if (!l) return go("history");
+  const ix = tree.index(app.blueprint);
+  const items = app.blueprint.topics.flatMap(t => [t.id, ...tree.descendants(app.blueprint, t.id).map(c => c.id)]);
+  const cur = l.node || l.topic || "";
+  const acts = l.act === "mock" ? ["mock"] : ["learn", "practice", "review"];
+  root.innerHTML = `
+    <header><a class="back" href="#/history">← All sessions</a><h1>Correct a session</h1>
+      <p class="muted">Logged ${esc(longDate(l.day))} · ${minutesLabel(l.min)}. Changing it updates the plan, coverage and pace. The original stays in the record and Undo goes back to it.</p></header>
+    <section class="card">
+      <label class="field">Day <input type="date" id="fday" value="${esc(l.day)}" max="${dayKey()}"></label>
+      ${l.act === "mock" ? "" : `<label class="field">Topic or part <select id="fitem">${items.map(i => { const it = ix.get(i); return `<option value="${esc(i)}"${i === cur ? " selected" : ""}>${"– ".repeat(it.depth)}${esc(it.title)}</option>`; }).join("")}</select></label>
+      <div class="seg" id="fact">${acts.map(a => `<button data-fact="${a}" class="${a === l.act ? "on" : ""}">${ACTS[a].verb}</button>`).join("")}</div>`}
+      <label class="field">Minutes <input type="number" id="fmin" min="1" max="720" value="${Math.round(l.min)}"></label>
+      ${l.act === "mock" || l.act === "practice" ? `<div class="inline"><label class="field">Questions done <input type="number" id="fq" min="0" max="2000" value="${l.q || ""}"></label>
+        <label class="field">Correct <input type="number" id="fok" min="0" max="2000" value="${l.q ? l.ok : ""}"></label></div>` : ""}
+      <label class="field">Note <input id="fnote" maxlength="300" value="${esc(l.note || "")}"></label>
+      <div class="actions"><button class="btn" id="fsave">Save correction</button><a class="btn ghost" href="#/history">Cancel</a></div>
+    </section>`;
+  const $ = sel => root.querySelector(sel);
+  let act = l.act;
+  root.querySelectorAll("[data-fact]").forEach(b => b.onclick = () => { act = b.dataset.fact; root.querySelectorAll("[data-fact]").forEach(x => x.classList.toggle("on", x === b)); });
+  $("#fsave").onclick = async () => {
+    const f = { ref: id };
+    const day = $("#fday").value, min = Math.round(+$("#fmin").value);
+    if (!/^\d{4}-\d\d-\d\d$/.test(day) || day > dayKey()) return toast("Choose a day that has already happened.");
+    if (!(min >= 1 && min <= 720)) return toast("Minutes must be between 1 and 720.");
+    if (day !== l.day) f.day = day;
+    if (min !== Math.round(l.min)) f.min = min;
+    if ($("#fitem")) {
+      const it = ix.get($("#fitem").value), topicId = it.topic, nodeId = it.depth ? it.id : "";
+      if (topicId !== l.topic) f.topic = topicId;
+      if (nodeId !== (l.node || "")) f.node = nodeId;
+      if (act !== l.act) f.act = act;
+    }
+    if ($("#fq")) {
+      const q = Math.max(0, Math.round(+$("#fq").value || 0)), ok = Math.min(q, Math.max(0, Math.round(+$("#fok").value || 0)));
+      if (q !== (l.q || 0)) f.q = q;
+      if (ok !== (l.q ? l.ok : 0)) f.ok = ok;
+    }
+    const noteText = $("#fnote").value.trim().slice(0, 300);
+    if (noteText !== (l.note || "")) f.note = noteText;
+    if (Object.keys(f).length === 1) return toast("Nothing changed.");
+    await record("fix", f, NOEV);
+    toast("Corrected. Your plan and coverage have been updated.");
+    go("history");
+  };
 }
 
 function history(root) {
   const logs = app.state.logs;
-  root.innerHTML = `<header><a class="back" href="#/progress">← Progress</a><h1>All sessions</h1><p class="muted">${plural(logs.length, "session")} · ${hoursLabel(app.state.totalMin)}</p></header>
+  root.innerHTML = `<header><a class="back" href="#/progress">← Progress</a><h1>All sessions</h1><p class="muted">${plural(logs.length, "session")} · ${hoursLabel(app.state.totalMin)}. Tap ✎ to correct a session (day, topic, activity, minutes) or ✕ to remove it. The plan and coverage update straight away.</p></header>
     <section class="card">${logs.length ? historyList(logs, true) : `<p class="muted">Nothing logged yet.</p>`}</section>
     <section class="card"><h2>Download</h2><p class="small muted">A spreadsheet of every session, to keep or share with a mentor.</p><button class="btn small ghost" id="csv">Download CSV</button></section>`;
   root.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => {
@@ -1227,4 +1285,4 @@ function noContent(root) {
   root.innerHTML = `<header><h1>Almost there</h1></header><section class="card"><p>${esc(app.contentError || "Connect to the internet once so this device can download the plan's topic list.")}</p><button class="btn" onclick="location.reload()">Try again</button></section>`;
 }
 
-export const screens = { today, plan, topics: topicsScreen, edit: editScreen, add: addScreen, topic, day: dayScreen, pick: pickScreen, log, progress, history, setup, settings, connect, learners, noContent };
+export const screens = { today, plan, topics: topicsScreen, edit: editScreen, add: addScreen, topic, day: dayScreen, pick: pickScreen, log, progress, history, setup, settings, connect, learners, noContent, fixlog: fixLog };

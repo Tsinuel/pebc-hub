@@ -30,12 +30,16 @@ export function coverage(blueprint, state, id) {
   const item = index(blueprint).get(id);
   if (!item) return null;
   const nodes = state.nodes || {};
-  if (!item.children.length) return nodes[id]?.covSet ? nodes[id].cov : null;
+  if (!item.children.length) {
+    if (nodes[id]?.covSet) return nodes[id].cov;
+    // No figure of her own: time logged against the time the part needs, never calling it finished.
+    return nodes[id]?.learnMin && item.hours ? Math.min(0.8, nodes[id].learnMin / (item.hours * 60 * 0.6)) : null;
+  }
   let any = false, sum = 0, total = 0;
   for (const leaf of item.leaves) {
-    const nd = nodes[leaf], w = index(blueprint).get(leaf).hours || 1;
+    const lc = coverage(blueprint, state, leaf), w = index(blueprint).get(leaf).hours || 1;
     total += w;
-    if (nd?.covSet) { any = true; sum += w * nd.cov; }
+    if (lc !== null) { any = true; sum += w * lc; }
   }
   return any ? sum / total : null;
 }

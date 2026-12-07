@@ -268,3 +268,19 @@ nav#nav a.log-tab span { display: grid; place-items: center; width: 2rem; height
 .take .inline { flex-wrap: nowrap; align-items: center; }
 .take input[type=number] { width: 4.5rem; }
 #dest { width: 100%; }
+
+/* Study timer that stays on screen */
+#mini-timer { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(62px + env(safe-area-inset-bottom)); z-index: 8; display: flex; align-items: center; gap: .6rem; width: min(26rem, calc(100% - 24px)); box-sizing: border-box; padding: .45rem .6rem .45rem .8rem; border-radius: 999px; background: var(--ink); color: var(--bg); box-shadow: 0 4px 16px rgba(0,0,0,.3); }
+#mini-timer[hidden] { display: none; }
+.mt-dot { width: .6rem; height: .6rem; border-radius: 50%; background: #ef5350; flex: none; }
+.mt-main { display: grid; min-width: 0; flex: 1; line-height: 1.15; }
+.mt-title { font-size: .75rem; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mt-time { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.mt-btn { background: transparent; color: inherit; border: 1px solid currentColor; border-radius: 999px; width: 2rem; height: 2rem; font-size: 1rem; cursor: pointer; opacity: .8; }
+.mt-stop { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 999px; padding: .5rem 1rem; font-weight: 700; cursor: pointer; }
+body.has-timer main { padding-bottom: 7.5rem; }
+@media (prefers-reduced-motion: no-preference) { .mt-dot { animation: blink 1.6s ease-in-out infinite; } @keyframes blink { 50% { opacity: .35; } } }
+.h-actions { display: flex; gap: .2rem; align-items: center; }
+.h-actions a.icon { text-decoration: none; }
+label.check { display: flex; gap: .5rem; align-items: flex-start; margin: .6rem 0; font-size: .92rem; }
+label.check input { margin-top: .2rem; }

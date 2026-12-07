@@ -25,6 +25,12 @@
   <a href="#/topics" data-route="topics"><span>☰</span>Topics</a>
   <a href="#/progress" data-route="progress"><span>↗</span>Progress</a>
 </nav>
+<div id="mini-timer" hidden role="timer" aria-label="Study timer">
+  <span class="mt-dot" aria-hidden="true"></span>
+  <span class="mt-main"><span class="mt-title" id="mt-title"></span><b class="mt-time" id="mt-time">0:00</b></span>
+  <button id="mt-pop" class="mt-btn" title="Float this timer above other windows" aria-label="Float the timer above other windows">⧉</button>
+  <button id="mt-stop" class="mt-stop">Stop</button>
+</div>
 <div id="toast" hidden></div>
 </body>
 </html>

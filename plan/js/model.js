@@ -13,6 +13,7 @@ import { emptyItems, foldItem } from "./edits.js";
 //          topic may be a subtopic ID (T01.2), in which case only cov and conf apply to that part.
 //  put     {day, topic, node?, act, min}  she chose to study this on that day (min 0 takes it back off)
 //  skip    {day, topic, off?}             keep this topic off that day (postponed); off:true undoes it
+//  fix     {ref, day?, topic?, node?, act?, min?, q?, ok?, note?}  corrects the logged session `ref`
 //  free    {day, min}                     minutes of that day she took out and left open (min < 0 uses some of it up)
 //  reset   {day}                          forget her changes to that day and go back to the suggested plan
 //  item    {op: add|edit|del, item, ...}  her own changes to the topic list (see edits.js)
@@ -29,6 +30,7 @@ export const ACTS = {
 export const CONF = { 1: "Lost", 2: "Shaky", 3: "Okay", 4: "Solid" };
 export const DIFF = { 1: "Easy", 2: "Okay", 3: "Hard", 4: "Very hard" };
 export const LEARNED = 0.9;
+export const FIXABLE = ["day", "topic", "node", "act", "min", "q", "ok", "note"];
 export const pinKey = (topic, node, act) => `${topic || ""}|${node || ""}|${act}`;
 
 const order = (a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : a.id < b.id ? -1 : 1);
@@ -44,12 +46,20 @@ function emptyTopic() {
 }
 
 function emptyNode() {
-  return { cov: 0, covSet: false, conf: null, learnedDay: null, min: 0, logs: 0, lastDay: null, q: 0, ok: 0, reviews: [] };
+  return { cov: 0, covSet: false, conf: null, learnedDay: null, min: 0, learnMin: 0, logs: 0, lastDay: null, q: 0, ok: 0, reviews: [] };
 }
 
 export function fold(events) {
-  const list = events.slice().sort(order);
-  const undone = new Set(list.filter(e => e.k === "undo").map(e => e.ref));
+  const sorted = events.slice().sort(order);
+  const undone = new Set(sorted.filter(e => e.k === "undo").map(e => e.ref));
+  // Corrections to logged sessions ("fix") are applied to the session itself, wherever it sits in time.
+  const fixes = {};
+  for (const e of sorted) {
+    if (e.k !== "fix" || !e.ref || undone.has(e.id)) continue;
+    const now = (fixes[e.ref] ||= {});
+    for (const key of FIXABLE) if (key in e) now[key] = e[key];
+  }
+  const list = sorted.map(e => (e.k === "log" && fixes[e.id] ? { ...e, ...fixes[e.id] } : e));
   const state = {
     settings: {}, weeks: {}, topics: {}, nodes: {}, pins: {}, skips: {}, open: {}, doneBy: {}, items: emptyItems(), logs: [], mocks: [], byDay: {}, migrated: new Set(),
     pending: 0, totalMin: 0, questions: 0, correct: 0, firstDay: null, lastDay: null,
@@ -91,6 +101,7 @@ export function fold(events) {
         }
         if (nd) {
           nd.min += min; nd.logs++;
+          if (entry.act === "learn") nd.learnMin += min;
           if (!nd.lastDay || day > nd.lastDay) nd.lastDay = day;
           if (entry.act === "practice" && entry.q) { nd.q += entry.q; nd.ok += Math.min(entry.ok, entry.q); }
           if (entry.act === "review") nd.reviews.push(day);
@@ -116,7 +127,7 @@ export function fold(events) {
         if (ev.topic.includes(".")) {      // a subtopic: only coverage and confidence
           const nd = node(ev.topic);
           if ("conf" in ev) nd.conf = ev.conf ? Number(ev.conf) : null;
-          if ("cov" in ev) setCoverage(nd, Number(ev.cov), dayKey(Date.parse(ev.t)));
+          if ("cov" in ev) ev.cov === null ? clearCoverage(nd) : setCoverage(nd, Number(ev.cov), dayKey(Date.parse(ev.t)));
           break;
         }
         const tp = topic(ev.topic);
@@ -124,7 +135,7 @@ export function fold(events) {
         if ("skip" in ev) tp.skip = !!ev.skip;
         if ("pin" in ev) tp.pin = ev.pin ? Date.parse(ev.t) : 0;
         if ("conf" in ev) tp.conf = ev.conf ? Number(ev.conf) : null;
-        if ("cov" in ev) setCoverage(tp, Number(ev.cov), dayKey(Date.parse(ev.t)));
+        if ("cov" in ev) ev.cov === null ? clearCoverage(tp) : setCoverage(tp, Number(ev.cov), dayKey(Date.parse(ev.t)));
         break;
       }
       case "put": {
@@ -157,6 +168,11 @@ export function fold(events) {
   state.logs.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : a.t < b.t ? 1 : -1));
   state.mocks.sort((a, b) => (a.day < b.day ? -1 : 1));
   return state;
+}
+
+// Forget her own coverage figure: coverage then follows the time logged against the time the item needs.
+function clearCoverage(tp) {
+  tp.cov = 0; tp.covSet = false; tp.learnedDay = null;
 }
 
 function setCoverage(tp, cov, day) {
